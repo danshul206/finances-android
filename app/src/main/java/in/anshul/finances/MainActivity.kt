@@ -352,9 +352,10 @@ private fun createConfiguredWebView(
             loadWithOverviewMode = true
         }
 
+        val webView = this
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            setAcceptThirdPartyCookies(this@apply, true)
+            setAcceptThirdPartyCookies(webView, true)
         }
 
         webChromeClient = object : WebChromeClient() {
