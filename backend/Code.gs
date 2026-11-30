@@ -14,13 +14,16 @@ var TABLES = {
   Todos: ['id', 'due', 'title', 'amount', 'account', 'note', 'repeat', 'done', 'updated_at'],
   Budgets: ['id', 'category', 'monthly_limit', 'updated_at'],
   Rules: ['id', 'match', 'category', 'kind', 'updated_at'],
-  Settings: ['id', 'value', 'updated_at']
+  Settings: ['id', 'value', 'updated_at'],
+  Loans: ['id', 'rate', 'emi', 'emi_day', 'schedule', 'balance_is', 'note', 'updated_at'],
+  Goals: ['id', 'name', 'target', 'saved', 'target_date', 'note', 'done', 'updated_at'],
+  Subscriptions: ['id', 'name', 'match', 'amount', 'cycle', 'next_due', 'account', 'active', 'updated_at']
 };
 
 // Columns that must stay text, so "0465" or a 12-digit reference is not turned into a number.
 var TEXT_COLS = ['id', 'name', 'type', 'last4', 'from_account', 'to_account', 'account', 'kind', 'merchant', 'category',
-  'note', 'source', 'ref', 'title', 'repeat', 'match', 'value'];
-var DATETIME_COLS = { datetime: 'yyyy-MM-dd HH:mm', due: 'yyyy-MM-dd' };
+  'note', 'source', 'ref', 'title', 'repeat', 'match', 'value', 'schedule', 'balance_is', 'cycle'];
+var DATETIME_COLS = { datetime: 'yyyy-MM-dd HH:mm', due: 'yyyy-MM-dd', target_date: 'yyyy-MM-dd', next_due: 'yyyy-MM-dd' };
 var MAX_TRIES = 5;
 
 function doPost(e) {

@@ -58,7 +58,7 @@ private val GROUPS = listOf(
 )
 
 @Composable
-fun AccountsScreen(onOpen: (String) -> Unit) {
+fun AccountsScreen(onOpen: (String) -> Unit, onDebts: () -> Unit) {
     val app = LocalApp.current
     val accounts by app.accounts.collectAsState(initial = emptyList())
     val txs by app.txs.collectAsState(initial = emptyList())
@@ -81,6 +81,12 @@ fun AccountsScreen(onOpen: (String) -> Unit) {
                         if (due > 0) Total("Owed to you", Money.format(due), Modifier.weight(1f))
                     }
                 }
+            }
+            item {
+                InfoCard(
+                    AppIcons.Calendar, "Debt payoff plan", "When each loan clears, and what paying a little extra would save.",
+                    MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, onClick = onDebts,
+                )
             }
             item {
                 Text(

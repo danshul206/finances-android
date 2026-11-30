@@ -38,7 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -75,35 +75,49 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
 
+private val PLAN_TABS = listOf("To-dos", "Budgets", "Goals", "Subscriptions")
+
 @Composable
 fun PlanScreen(initialTab: Int) {
-    var tab by rememberSaveable { mutableIntStateOf(initialTab) }
+    var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, PLAN_TABS.size - 1)) }
     var editTodo by remember { mutableStateOf<Todo?>(null) }
     var editBudget by remember { mutableStateOf<Budget?>(null) }
+    var editGoal by remember { mutableStateOf<`in`.anshul.finances.data.Goal?>(null) }
+    var editSub by remember { mutableStateOf<`in`.anshul.finances.data.Sub?>(null) }
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column {
                 TopAppBar(title = { Text("Plan") })
-                TabRow(selectedTabIndex = tab) {
-                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("To-dos") })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Budgets") })
+                ScrollableTabRow(selectedTabIndex = tab, edgePadding = 16.dp) {
+                    PLAN_TABS.forEachIndexed { i, label -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) }) }
                 }
             }
         },
         floatingActionButton = {
             FloatingActionButton(onClick = {
-                if (tab == 0) editTodo = Todo(id = "", due = Dates.today().toString(), title = "")
-                else editBudget = Budget(id = "", category = "", monthlyLimit = 0.0)
+                when (tab) {
+                    0 -> editTodo = Todo(id = "", due = Dates.today().toString(), title = "")
+                    1 -> editBudget = Budget(id = "", category = "", monthlyLimit = 0.0)
+                    2 -> editGoal = `in`.anshul.finances.data.Goal(id = "", name = "", target = 0.0)
+                    else -> editSub = `in`.anshul.finances.data.Sub(id = "", name = "", match = "", amount = 0.0)
+                }
             }) { Icon(AppIcons.Add, "Add") }
         },
     ) { padding ->
         Column(Modifier.padding(padding)) {
-            if (tab == 0) TodoList(onEdit = { editTodo = it }) else BudgetList(onEdit = { editBudget = it })
+            when (tab) {
+                0 -> TodoList(onEdit = { editTodo = it })
+                1 -> BudgetList(onEdit = { editBudget = it })
+                2 -> GoalList(onEdit = { editGoal = it })
+                else -> SubList(onEdit = { editSub = it })
+            }
         }
     }
     editTodo?.let { t -> TodoSheet(t, onDismiss = { editTodo = null }) }
     editBudget?.let { b -> BudgetDialog(b, onDismiss = { editBudget = null }) }
+    editGoal?.let { g -> GoalSheet(g, onDismiss = { editGoal = null }) }
+    editSub?.let { s -> SubDialog(s, onDismiss = { editSub = null }) }
 }
 
 @Composable

@@ -130,3 +130,56 @@ data class Capture(
     val accountHint: String = "",
     val txId: String = "",
 )
+
+/** Extra details for a loan or card account, used by the debt planner. [id] is the account id. */
+@Entity(tableName = "loans")
+data class Loan(
+    @PrimaryKey val id: String,
+    /** Annual interest rate, in percent. */
+    val rate: Double = 0.0,
+    /** Usual monthly payment. */
+    val emi: Double = 0.0,
+    val emiDay: Int = 5,
+    /** Known future payments, "yyyy-MM:amount|yyyy-MM:amount". Overrides [emi] for those months. */
+    val schedule: String = "",
+    /** "principal" when the account balance is what you would pay to close today, "repayment" when it is the sum of EMIs left. */
+    val balanceIs: String = "principal",
+    val note: String = "",
+    val updatedAt: Long = 0,
+    val dirty: Boolean = false,
+    val deleted: Boolean = false,
+)
+
+@Entity(tableName = "goals")
+data class Goal(
+    @PrimaryKey val id: String,
+    val name: String,
+    val target: Double,
+    val saved: Double = 0.0,
+    /** yyyy-MM-dd, optional */
+    val targetDate: String = "",
+    val note: String = "",
+    val done: Boolean = false,
+    val updatedAt: Long = 0,
+    val dirty: Boolean = false,
+    val deleted: Boolean = false,
+)
+
+@Entity(tableName = "subscriptions")
+data class Sub(
+    @PrimaryKey val id: String,
+    val name: String,
+    /** Text in the merchant name that identifies this subscription. */
+    val match: String,
+    val amount: Double,
+    /** monthly or yearly */
+    val cycle: String = "monthly",
+    /** yyyy-MM-dd */
+    val nextDue: String = "",
+    val account: String = "",
+    /** false marks a suggestion you said is not a subscription, or one you cancelled. */
+    val active: Boolean = true,
+    val updatedAt: Long = 0,
+    val dirty: Boolean = false,
+    val deleted: Boolean = false,
+)

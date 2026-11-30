@@ -17,6 +17,9 @@ class AppData(ctx: Context) {
     val budgets = dao.budgetsFlow()
     val settings = dao.settingsFlow()
     val captures = dao.capturesFlow()
+    val loans = dao.loansFlow()
+    val goals = dao.goalsFlow()
+    val subs = dao.subsFlow()
 }
 
 val LocalApp = staticCompositionLocalOf<AppData> { error("AppData not provided") }

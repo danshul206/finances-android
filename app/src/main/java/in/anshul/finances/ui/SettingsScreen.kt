@@ -265,6 +265,11 @@ fun GuideScreen(onBack: () -> Unit) {
         "Safe to spend" to "Your everyday budgets are added up, this month's everyday spending is taken away, and the rest is split over the days left. " +
             "Bills and subscriptions are left out because they are fixed.",
         "Weekly check" to "On Sundays you get a reminder to compare balances with your bank and card apps. Enter the real figure and the app records the difference.",
+        "To-dos tick themselves" to "When a payment matches an open to-do (same amount, the same account if the to-do names one, within a week of the due date), it is ticked off and you get a note. Monthly to-dos get their next copy.",
+        "Debt payoff" to "Accounts, Debt payoff plan shows when each loan clears at the current pace. Move the What if slider or enter a one-time amount to see the new date and the interest saved. Extra goes to the highest interest first unless you pick a loan.",
+        "Subscriptions" to "Payments that repeat each month are suggested in Plan, Subscriptions. Tracked ones remind you the day before they renew, and move to the next date when the payment comes in.",
+        "Goals" to "Add what you are saving for with a target and a date. The app shows how much to put aside each month.",
+        "Widget and Sunday summary" to "Long-press the home screen, Widgets, Finances, for today's safe to spend and the next to-do. On Sunday evening you get a summary of the week.",
         "Your sheet" to "Everything is copied to the Finances App Google Sheet within a minute when you are online. You can edit the sheet too; changes come back on the next sync.",
     )
     Scaffold(

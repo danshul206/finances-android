@@ -69,6 +69,8 @@ fun HomeScreen(
     onAccounts: () -> Unit,
     onPlan: (Int) -> Unit,
     onSettings: () -> Unit,
+    onDebts: () -> Unit,
+    onWeek: () -> Unit,
 ) {
     val app = LocalApp.current
     val ctx = LocalContext.current
@@ -77,6 +79,7 @@ fun HomeScreen(
     val txs by app.txs.collectAsState(initial = emptyList())
     val cps by app.checkpoints.collectAsState(initial = emptyList())
     val todos by app.todos.collectAsState(initial = emptyList())
+    val loans by app.loans.collectAsState(initial = emptyList())
     val budgets by app.budgets.collectAsState(initial = emptyList())
     val syncing by Sync.running.collectAsState()
     val today = Dates.today()
@@ -89,6 +92,8 @@ fun HomeScreen(
     val review = remember(txs) { txs.count { it.needsReview } }
     val cash = states.values.filter { it.account.type == "bank" || it.account.type == "cash" }.sumOf { it.balance }
     val owed = states.values.filter { it.account.type == "card" || it.account.type == "loan" }.sumOf { it.owed }
+    val plan = remember(states, loans) { `in`.anshul.finances.engine.DebtPlanner.simulate(planDebts(states.values, loans)) }
+    val week = remember(txs) { `in`.anshul.finances.engine.Weekly.summary(txs, `in`.anshul.finances.engine.Weekly.monday(today)) }
     val syncError = app.prefs.lastSyncError
     val tracking = remember(syncing) { Permissions.trackingReady(ctx) }
 
@@ -126,7 +131,13 @@ fun HomeScreen(
                 item {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         StatTile("Cash in accounts", Money.format(cash), AppIcons.Bank, Modifier.weight(1f), onAccounts)
-                        StatTile("Cards and loans", Money.format(owed), AppIcons.Card, Modifier.weight(1f), onAccounts)
+                        StatTile("Cards and loans", Money.format(owed), AppIcons.Card, Modifier.weight(1f), onDebts)
+                    }
+                }
+                item {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile("Spent this week", Money.format(week.spent), AppIcons.History, Modifier.weight(1f), onWeek)
+                        StatTile("Debt-free by", if (owed < 1) "Done" else plan.months?.let { Dates.monthShort(ym.plusMonths((it - 1).toLong())) } ?: "Later", AppIcons.Calendar, Modifier.weight(1f), onDebts)
                     }
                 }
                 if (!tracking) item {

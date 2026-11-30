@@ -149,6 +149,7 @@ object Ingest {
                 )
                 dao.upsertTx(listOf(merged))
                 checkpoint(dao, account, e, maxOf(other.datetime, t))
+                autoTick(ctx, dao, merged, notify = live)
                 return Outcome("merged", "Matched as ${merged.merchant}", merged.id)
             }
         }
@@ -179,7 +180,8 @@ object Ingest {
         )
         dao.upsertTx(listOf(tx))
         checkpoint(dao, account, e, t)
-        if (live) afterInsert(ctx, dao, accounts, tx)
+        val ticked = autoTick(ctx, dao, tx, notify = false)
+        if (live) afterInsert(ctx, dao, accounts, tx, ticked)
         return Outcome("logged", "${kindLabel(tx.kind)} ${Money.format(tx.amount)}", tx.id)
     }
 
@@ -198,7 +200,7 @@ object Ingest {
         else -> kind.replaceFirstChar { it.uppercase() }
     }
 
-    fun ruleKey(merchant: String) = merchant.uppercase().replace(Regex("""\s+"""), " ").trim()
+    fun ruleKey(merchant: String) = `in`.anshul.finances.core.merchantKey(merchant)
 
     private fun learned(rules: List<Rule>, merchant: String, kind: String): String? {
         val m = ruleKey(merchant)
@@ -225,16 +227,43 @@ object Ingest {
         )
     }
 
-    private suspend fun afterInsert(ctx: Context, dao: FinDao, accounts: List<Account>, tx: Tx) {
+    /**
+     * Ticks the to-do this payment settles and moves a matching subscription to its next date.
+     * Returns the titles of what was ticked, for the notification.
+     */
+    suspend fun autoTick(ctx: Context, dao: FinDao, tx: Tx, notify: Boolean): List<String> {
+        val done = mutableListOf<String>()
+        val stamp = now()
+        AutoTick.todoFor(tx, dao.todos())?.let { t ->
+            val rows = mutableListOf(t.copy(done = true, updatedAt = stamp, dirty = true))
+            if (t.repeat == "monthly") {
+                val next = runCatching { java.time.LocalDate.parse(t.due).plusMonths(1).toString() }.getOrNull()
+                if (next != null && dao.todos().none { it.title == t.title && it.due == next }) {
+                    rows += t.copy(id = newId(), due = next, done = false, updatedAt = stamp, dirty = true)
+                }
+            }
+            dao.upsertTodos(rows)
+            done += t.title
+        }
+        AutoTick.subFor(tx, dao.subs())?.let { s ->
+            dao.upsertSubs(listOf(s.copy(nextDue = AutoTick.nextDue(s, Dates.date(tx.datetime)), updatedAt = stamp, dirty = true)))
+        }
+        if (notify && done.isNotEmpty()) Notifier.ticked(ctx, done)
+        return done
+    }
+
+    private suspend fun afterInsert(ctx: Context, dao: FinDao, accounts: List<Account>, tx: Tx, ticked: List<String> = emptyList()) {
         val prefs = Prefs(ctx)
         val all = dao.txs()
         val ym = YearMonth.from(Dates.date(tx.datetime))
         if (tx.kind == "borrow") {
             val m = Insights.month(all, ym)
             Notifier.borrowNudge(ctx, tx, m.borrowCount, m.borrowed)
+            if (ticked.isNotEmpty()) Notifier.ticked(ctx, ticked)
             return
         }
-        if (prefs.notifyLogged) Notifier.logged(ctx, tx, accounts)
+        if (prefs.notifyLogged) Notifier.logged(ctx, tx, accounts, ticked)
+        else if (ticked.isNotEmpty()) Notifier.ticked(ctx, ticked)
         if (tx.kind in SPEND_KINDS) {
             val budget = dao.budgets().firstOrNull { it.category == tx.category } ?: return
             val after = Insights.spentIn(all, tx.category, ym)

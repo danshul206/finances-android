@@ -42,6 +42,8 @@ import `in`.anshul.finances.ui.AccountDetailScreen
 import `in`.anshul.finances.ui.AccountsScreen
 import `in`.anshul.finances.ui.AppData
 import `in`.anshul.finances.ui.CapturesScreen
+import `in`.anshul.finances.ui.DebtsScreen
+import `in`.anshul.finances.ui.WeekScreen
 import `in`.anshul.finances.ui.GuideScreen
 import `in`.anshul.finances.ui.HistoryScreen
 import `in`.anshul.finances.ui.HomeScreen
@@ -104,6 +106,7 @@ class MainActivity : ComponentActivity() {
                 InboxScanner.catchUp(ctx)
                 Ingest.resolvePending(ctx)
                 Sync.run(ctx)
+                `in`.anshul.finances.widget.Widget.refresh(ctx)
             }
         }
     }
@@ -138,6 +141,11 @@ private fun Main(target: String?, onTargetHandled: () -> Unit, onDynamicColor: (
             t == "plan" -> nav.go("plan?tab=0")
             t == "budgets" -> nav.go("plan?tab=1")
             t == "accounts" -> nav.go("accounts")
+            t == "subs" -> nav.go("plan?tab=3")
+            t == "week" -> nav.navigate("week")
+            t == "debts" -> nav.navigate("debts")
+            t == "add" -> nav.navigate("tx/new")
+            t == "home" -> nav.go("home")
         }
         onTargetHandled()
     }
@@ -168,12 +176,18 @@ private fun Main(target: String?, onTargetHandled: () -> Unit, onDynamicColor: (
                     onAccounts = { nav.go("accounts") },
                     onPlan = { t -> nav.go("plan?tab=$t") },
                     onSettings = { nav.navigate("settings") },
+                    onDebts = { nav.navigate("debts") },
+                    onWeek = { nav.navigate("week") },
                 )
             }
             composable("history?filter={filter}", arguments = listOf(navArgument("filter") { type = NavType.StringType; defaultValue = "" })) { e ->
                 HistoryScreen(e.arguments?.getString("filter").orEmpty(), onOpenTx = { nav.navigate("tx/$it") }, onAdd = { nav.navigate("tx/new") })
             }
-            composable("accounts") { AccountsScreen(onOpen = { nav.navigate("account/$it") }) }
+            composable("accounts") { AccountsScreen(onOpen = { nav.navigate("account/$it") }, onDebts = { nav.navigate("debts") }) }
+            composable("debts") { DebtsScreen(onBack = { nav.popBackStack() }, onOpenAccount = { nav.navigate("account/$it") }) }
+            composable("week") {
+                WeekScreen(onBack = { nav.popBackStack() }, onOpenTx = { nav.navigate("tx/$it") }, onAccounts = { nav.go("accounts") })
+            }
             composable("plan?tab={tab}", arguments = listOf(navArgument("tab") { type = NavType.IntType; defaultValue = 0 })) { e ->
                 PlanScreen(e.arguments?.getInt("tab") ?: 0)
             }

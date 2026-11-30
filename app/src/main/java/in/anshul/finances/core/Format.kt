@@ -17,6 +17,9 @@ val ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
 fun newId(): String = UUID.randomUUID().toString()
 fun now(): Long = System.currentTimeMillis()
 
+/** Merchant name reduced to a key for matching: upper case, single spaces. */
+fun merchantKey(merchant: String): String = merchant.uppercase().replace(Regex("""\s+"""), " ").trim()
+
 object Money {
     /** Indian grouping: 1,03,376.25. Paise are dropped when they are zero, unless [paise] is true. */
     fun format(value: Double, paise: Boolean = false, sign: Boolean = false): String {
@@ -105,6 +108,7 @@ object Dates {
     fun short(d: LocalDate): String = d.format(shortFmt)
     fun time(ms: Long): String = toLocal(ms).format(timeFmt)
     fun month(ym: YearMonth): String = ym.format(monthFmt)
+    fun monthShort(ym: YearMonth): String = ym.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH))
 
     fun ago(ms: Long, nowMs: Long = now()): String {
         val mins = (nowMs - ms) / 60_000

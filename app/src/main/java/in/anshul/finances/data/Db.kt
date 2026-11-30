@@ -129,6 +129,32 @@ interface FinDao {
     @Query("UPDATE settings SET dirty = 0 WHERE id = :id AND updatedAt = :stamp") suspend fun cleanSetting(id: String, stamp: Long)
     @Query("DELETE FROM settings WHERE id = :id") suspend fun purgeSetting(id: String)
 
+    // Loans
+    @Query("SELECT * FROM loans WHERE deleted = 0") fun loansFlow(): Flow<List<Loan>>
+    @Query("SELECT * FROM loans WHERE deleted = 0") suspend fun loans(): List<Loan>
+    @Query("SELECT * FROM loans") suspend fun allLoans(): List<Loan>
+    @Upsert suspend fun upsertLoans(rows: List<Loan>)
+    @Query("SELECT * FROM loans WHERE dirty = 1") suspend fun dirtyLoans(): List<Loan>
+    @Query("UPDATE loans SET dirty = 0 WHERE id = :id AND updatedAt = :stamp") suspend fun cleanLoan(id: String, stamp: Long)
+    @Query("DELETE FROM loans WHERE id = :id") suspend fun purgeLoan(id: String)
+
+    // Goals
+    @Query("SELECT * FROM goals WHERE deleted = 0 ORDER BY done, targetDate, name") fun goalsFlow(): Flow<List<Goal>>
+    @Query("SELECT * FROM goals") suspend fun allGoals(): List<Goal>
+    @Upsert suspend fun upsertGoals(rows: List<Goal>)
+    @Query("SELECT * FROM goals WHERE dirty = 1") suspend fun dirtyGoals(): List<Goal>
+    @Query("UPDATE goals SET dirty = 0 WHERE id = :id AND updatedAt = :stamp") suspend fun cleanGoal(id: String, stamp: Long)
+    @Query("DELETE FROM goals WHERE id = :id") suspend fun purgeGoal(id: String)
+
+    // Subscriptions
+    @Query("SELECT * FROM subscriptions WHERE deleted = 0 ORDER BY nextDue, name") fun subsFlow(): Flow<List<Sub>>
+    @Query("SELECT * FROM subscriptions WHERE deleted = 0") suspend fun subs(): List<Sub>
+    @Query("SELECT * FROM subscriptions") suspend fun allSubs(): List<Sub>
+    @Upsert suspend fun upsertSubs(rows: List<Sub>)
+    @Query("SELECT * FROM subscriptions WHERE dirty = 1") suspend fun dirtySubs(): List<Sub>
+    @Query("UPDATE subscriptions SET dirty = 0 WHERE id = :id AND updatedAt = :stamp") suspend fun cleanSub(id: String, stamp: Long)
+    @Query("DELETE FROM subscriptions WHERE id = :id") suspend fun purgeSub(id: String)
+
     // Captures
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCapture(c: Capture): Long
@@ -152,8 +178,11 @@ interface FinDao {
 }
 
 @Database(
-    entities = [Account::class, Tx::class, Checkpoint::class, Todo::class, Budget::class, Rule::class, Setting::class, Capture::class],
-    version = 1,
+    entities = [
+        Account::class, Tx::class, Checkpoint::class, Todo::class, Budget::class, Rule::class, Setting::class, Capture::class,
+        Loan::class, Goal::class, Sub::class,
+    ],
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDb : RoomDatabase() {

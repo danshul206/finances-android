@@ -66,7 +66,7 @@ object Notifier {
         }
     }
 
-    fun logged(ctx: Context, tx: Tx, accounts: List<Account>) {
+    fun logged(ctx: Context, tx: Tx, accounts: List<Account>, ticked: List<String> = emptyList()) {
         val name = { id: String -> accounts.firstOrNull { it.id == id }?.name ?: "" }
         val title = when (tx.kind) {
             "expense", "fee" -> "${Money.format(tx.amount)} at ${tx.merchant.ifBlank { "unknown" }}"
@@ -76,10 +76,12 @@ object Notifier {
         }
         val acc = name(if (tx.fromAccount.isNotEmpty()) tx.fromAccount else tx.toAccount)
         val text = listOf(acc, tx.category).filter { it.isNotBlank() }.joinToString(" · ") +
-            if (tx.needsReview) ". Tap to set the category." else ". Tap to change."
+            (if (tx.needsReview) ". Tap to set the category." else ". Tap to change.") +
+            (if (ticked.isNotEmpty()) " Ticked off: " + ticked.joinToString(", ") + "." else "")
         post(
             ctx, tx.id.hashCode(),
             base(ctx, CH_LOGGED).setContentTitle(title).setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setGroup("logged").setContentIntent(open(ctx, "tx:${tx.id}", tx.id.hashCode())),
         )
     }
@@ -114,6 +116,46 @@ object Notifier {
             ctx, heading.hashCode(),
             base(ctx, CH_REMIND).setContentTitle(title).setContentText(text).setStyle(if (items.size == 1) null else style)
                 .setPriority(NotificationCompat.PRIORITY_HIGH).setContentIntent(open(ctx, "plan", 3)),
+        )
+    }
+
+    fun ticked(ctx: Context, titles: List<String>) {
+        val text = titles.joinToString(", ")
+        post(
+            ctx, ("ticked" + text).hashCode(),
+            base(ctx, CH_REMIND).setContentTitle("Ticked off").setContentText(text).setContentIntent(open(ctx, "plan", 3)),
+        )
+    }
+
+    fun subsDue(ctx: Context, subs: List<`in`.anshul.finances.data.Sub>, accounts: List<Account>) {
+        if (subs.isEmpty()) return
+        val lines = subs.map { s ->
+            s.name + " " + Money.format(s.amount) + (accounts.firstOrNull { it.id == s.account }?.let { " on " + it.name } ?: "")
+        }
+        val title = if (subs.size == 1) "${subs[0].name} renews tomorrow" else "${subs.size} subscriptions renew tomorrow"
+        val text = lines.joinToString(", ") + ". Keep the money there, or cancel today if you no longer use it."
+        post(
+            ctx, ("subs" + text).hashCode(),
+            base(ctx, CH_REMIND).setContentTitle(title).setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open(ctx, "subs", 5)),
+        )
+    }
+
+    fun weekly(ctx: Context, w: `in`.anshul.finances.engine.WeekSummary) {
+        val change = when {
+            w.previousSpent <= 0 -> ""
+            w.spent > w.previousSpent -> ", ${Money.format(w.spent - w.previousSpent)} more than last week"
+            w.spent < w.previousSpent -> ", ${Money.format(w.previousSpent - w.spent)} less than last week"
+            else -> ", same as last week"
+        }
+        val top = w.byCategory.take(2).joinToString(", ") { "${it.first} ${Money.format(it.second)}" }
+        val text = "Spent ${Money.format(w.spent)}$change." + (if (top.isNotBlank()) " Most on $top." else "") +
+            (if (w.borrowCount > 0) " Borrowed ${Money.format(w.borrowed)} from Slice." else "") +
+            " Tap to see the week and check your balances."
+        post(
+            ctx, 6,
+            base(ctx, CH_REMIND).setContentTitle("Your week").setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open(ctx, "week", 6)),
         )
     }
 

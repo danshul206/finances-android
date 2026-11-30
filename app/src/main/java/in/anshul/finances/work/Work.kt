@@ -18,6 +18,7 @@ import `in`.anshul.finances.data.Prefs
 import `in`.anshul.finances.engine.Ingest
 import `in`.anshul.finances.notify.Notifier
 import `in`.anshul.finances.sync.Sync
+import `in`.anshul.finances.widget.Widget
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalDate
@@ -39,9 +40,34 @@ object Work {
             PeriodicWorkRequestBuilder<DailyWorker>(24, TimeUnit.HOURS)
                 .setInitialDelay(untilNext(LocalTime.of(8, 30)), TimeUnit.MILLISECONDS).build(),
         )
+        wm.enqueueUniquePeriodicWork(
+            "weekly", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<WeeklyWorker>(7, TimeUnit.DAYS)
+                .setInitialDelay(untilNextSunday(LocalTime.of(19, 30)), TimeUnit.MILLISECONDS).build(),
+        )
+        // Keeps the widget's "today" figure right after midnight even when nothing else happens.
+        wm.enqueueUniquePeriodicWork(
+            "widget", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<WidgetWorker>(1, TimeUnit.HOURS).build(),
+        )
+    }
+
+    fun refreshWidget(ctx: Context) {
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            "widget-now", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<WidgetWorker>().setInitialDelay(2, TimeUnit.SECONDS).build(),
+        )
+    }
+
+    private fun untilNextSunday(t: LocalTime): Long {
+        val now = LocalDateTime.now(`in`.anshul.finances.core.ZONE)
+        var next = now.toLocalDate().atTime(t)
+        while (next.dayOfWeek != DayOfWeek.SUNDAY || !next.isAfter(now)) next = next.plusDays(1)
+        return Duration.between(now, next).toMillis()
     }
 
     fun syncSoon(ctx: Context) {
+        refreshWidget(ctx)
         WorkManager.getInstance(ctx).enqueueUniqueWork(
             "sync-now", ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<SyncWorker>().setInitialDelay(8, TimeUnit.SECONDS).setConstraints(online).build(),
@@ -90,13 +116,31 @@ class DailyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         val tomorrow = open.filter { it.due == today.plusDays(1).toString() && it.amount != null }
         Notifier.todos(ctx, due, "Due today")
         Notifier.todos(ctx, tomorrow, "Due tomorrow")
-        val prefs = Prefs(ctx)
-        if (today.dayOfWeek == DayOfWeek.SUNDAY && now() - prefs.lastReconcileReminder > 5L * 24 * 3600 * 1000) {
-            Notifier.reconcile(ctx)
-            prefs.lastReconcileReminder = now()
-        }
+        val renewing = dao.subs().filter { it.active && it.nextDue == today.plusDays(1).toString() }
+        Notifier.subsDue(ctx, renewing, dao.accounts())
         dao.trimCaptures(now() - 90L * 24 * 3600 * 1000)
         Sync.run(ctx)
+        Widget.refresh(ctx)
+        return Result.success()
+    }
+}
+
+/** Sunday evening: the week in numbers, and the nudge to check balances. */
+class WeeklyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        val prefs = Prefs(ctx)
+        if (now() - prefs.lastReconcileReminder < 5L * 24 * 3600 * 1000) return Result.success()
+        val txs = AppDb.get(ctx).dao().txs()
+        Notifier.weekly(ctx, `in`.anshul.finances.engine.Weekly.summary(txs, `in`.anshul.finances.engine.Weekly.monday(Dates.today())))
+        prefs.lastReconcileReminder = now()
+        return Result.success()
+    }
+}
+
+class WidgetWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        Widget.refresh(applicationContext)
         return Result.success()
     }
 }

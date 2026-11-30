@@ -17,7 +17,10 @@ class Repo(private val ctx: Context) {
     /** Saves a transaction. If [learn] is set, the category is remembered for this merchant and applied to similar unreviewed rows. */
     suspend fun saveTx(tx: Tx, learn: Boolean): Int {
         val stamp = now()
-        dao.upsertTx(listOf(tx.copy(updatedAt = stamp, dirty = true, needsReview = false, guessed = false)))
+        val isNew = dao.tx(tx.id) == null
+        val saved = tx.copy(updatedAt = stamp, dirty = true, needsReview = false, guessed = false)
+        dao.upsertTx(listOf(saved))
+        if (isNew) Ingest.autoTick(ctx, dao, saved, notify = true)
         var others = 0
         val key = Ingest.ruleKey(tx.merchant)
         val ruleKind = if (tx.kind == "income") "income" else "expense"
@@ -109,6 +112,31 @@ class Repo(private val ctx: Context) {
 
     suspend fun deleteBudget(b: Budget) {
         dao.upsertBudgets(listOf(b.copy(deleted = true, dirty = true, updatedAt = now())))
+        Work.syncSoon(ctx)
+    }
+
+    suspend fun saveLoan(l: Loan) {
+        dao.upsertLoans(listOf(l.copy(updatedAt = now(), dirty = true)))
+        Work.syncSoon(ctx)
+    }
+
+    suspend fun saveGoal(g: Goal) {
+        dao.upsertGoals(listOf(g.copy(updatedAt = now(), dirty = true)))
+        Work.syncSoon(ctx)
+    }
+
+    suspend fun deleteGoal(g: Goal) {
+        dao.upsertGoals(listOf(g.copy(deleted = true, dirty = true, updatedAt = now())))
+        Work.syncSoon(ctx)
+    }
+
+    suspend fun saveSub(s: Sub) {
+        dao.upsertSubs(listOf(s.copy(updatedAt = now(), dirty = true)))
+        Work.syncSoon(ctx)
+    }
+
+    suspend fun deleteSub(s: Sub) {
+        dao.upsertSubs(listOf(s.copy(deleted = true, dirty = true, updatedAt = now())))
         Work.syncSoon(ctx)
     }
 

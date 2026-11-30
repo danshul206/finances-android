@@ -9,9 +9,12 @@ import `in`.anshul.finances.data.AppDb
 import `in`.anshul.finances.data.Budget
 import `in`.anshul.finances.data.Checkpoint
 import `in`.anshul.finances.data.FinDao
+import `in`.anshul.finances.data.Goal
+import `in`.anshul.finances.data.Loan
 import `in`.anshul.finances.data.Prefs
 import `in`.anshul.finances.data.Rule
 import `in`.anshul.finances.data.Setting
+import `in`.anshul.finances.data.Sub
 import `in`.anshul.finances.data.Todo
 import `in`.anshul.finances.data.Tx
 import kotlinx.coroutines.Dispatchers
@@ -100,7 +103,8 @@ object Sync {
     private suspend fun push(dao: FinDao, prefs: Prefs): Int {
         val accounts = dao.dirtyAccounts(); val txs = dao.dirtyTx(); val cps = dao.dirtyCheckpoints()
         val todos = dao.dirtyTodos(); val budgets = dao.dirtyBudgets(); val rules = dao.dirtyRules(); val settings = dao.dirtySettings()
-        val n = accounts.size + txs.size + cps.size + todos.size + budgets.size + rules.size + settings.size
+        val loans = dao.dirtyLoans(); val goals = dao.dirtyGoals(); val subs = dao.dirtySubs()
+        val n = accounts.size + txs.size + cps.size + todos.size + budgets.size + rules.size + settings.size + loans.size + goals.size + subs.size
         if (n == 0) return 0
         fun <T> arr(rows: List<T>, deleted: (T) -> Boolean, map: (T) -> JSONObject) =
             JSONArray().also { a -> rows.forEach { r -> a.put(map(r).also { if (deleted(r)) it.put("_deleted", true) }) } }
@@ -112,6 +116,9 @@ object Sync {
             .put("Budgets", arr(budgets, { it.deleted }, Mapper::budgetJson))
             .put("Rules", arr(rules, { it.deleted }, Mapper::ruleJson))
             .put("Settings", arr(settings, { it.deleted }, Mapper::settingJson))
+            .put("Loans", arr(loans, { it.deleted }, Mapper::loanJson))
+            .put("Goals", arr(goals, { it.deleted }, Mapper::goalJson))
+            .put("Subscriptions", arr(subs, { it.deleted }, Mapper::subJson))
         Api.call(prefs.url, JSONObject().put("action", "push").put("token", prefs.token).put("changes", changes))
         accounts.forEach { if (it.deleted) dao.purgeAccount(it.id) else dao.cleanAccount(it.id, it.updatedAt) }
         txs.forEach { if (it.deleted) dao.purgeTx(it.id) else dao.cleanTx(it.id, it.updatedAt) }
@@ -120,6 +127,9 @@ object Sync {
         budgets.forEach { if (it.deleted) dao.purgeBudget(it.id) else dao.cleanBudget(it.id, it.updatedAt) }
         rules.forEach { if (it.deleted) dao.purgeRule(it.id) else dao.cleanRule(it.id, it.updatedAt) }
         settings.forEach { if (it.deleted) dao.purgeSetting(it.id) else dao.cleanSetting(it.id, it.updatedAt) }
+        loans.forEach { if (it.deleted) dao.purgeLoan(it.id) else dao.cleanLoan(it.id, it.updatedAt) }
+        goals.forEach { if (it.deleted) dao.purgeGoal(it.id) else dao.cleanGoal(it.id, it.updatedAt) }
+        subs.forEach { if (it.deleted) dao.purgeSub(it.id) else dao.cleanSub(it.id, it.updatedAt) }
         return n
     }
 
@@ -148,6 +158,12 @@ object Sync {
             dao::upsertRules, dao::purgeRule)
         n += merge(rows("Settings").map(Mapper::setting), dao.allSettings(), { it.id }, { it.dirty }, { s, _ -> s },
             dao::upsertSettings, dao::purgeSetting)
+        n += merge(rows("Loans").map(Mapper::loan), dao.allLoans(), { it.id }, { it.dirty }, { s, _ -> s },
+            dao::upsertLoans, dao::purgeLoan)
+        n += merge(rows("Goals").map(Mapper::goal), dao.allGoals(), { it.id }, { it.dirty }, { s, _ -> s },
+            dao::upsertGoals, dao::purgeGoal)
+        n += merge(rows("Subscriptions").map(Mapper::sub), dao.allSubs(), { it.id }, { it.dirty }, { s, _ -> s },
+            dao::upsertSubs, dao::purgeSub)
         return n
     }
 
@@ -240,4 +256,32 @@ object Mapper {
 
     fun setting(j: JSONObject) = Setting(id = j.s("id"), value = j.s("value"), updatedAt = j.l("updated_at"))
     fun settingJson(s: Setting) = obj("id" to s.id, "value" to s.value, "updated_at" to s.updatedAt)
+
+    fun loan(j: JSONObject) = Loan(
+        id = j.s("id"), rate = j.d("rate") ?: 0.0, emi = j.d("emi") ?: 0.0, emiDay = j.d("emi_day")?.toInt() ?: 5,
+        schedule = j.s("schedule"), balanceIs = j.s("balance_is").ifBlank { "principal" }, note = j.s("note"), updatedAt = j.l("updated_at"),
+    )
+    fun loanJson(l: Loan) = obj(
+        "id" to l.id, "rate" to l.rate, "emi" to l.emi, "emi_day" to l.emiDay, "schedule" to l.schedule,
+        "balance_is" to l.balanceIs, "note" to l.note, "updated_at" to l.updatedAt,
+    )
+
+    fun goal(j: JSONObject) = Goal(
+        id = j.s("id"), name = j.s("name"), target = j.d("target") ?: 0.0, saved = j.d("saved") ?: 0.0,
+        targetDate = j.s("target_date").take(10), note = j.s("note"), done = j.b("done"), updatedAt = j.l("updated_at"),
+    )
+    fun goalJson(g: Goal) = obj(
+        "id" to g.id, "name" to g.name, "target" to g.target, "saved" to g.saved, "target_date" to g.targetDate,
+        "note" to g.note, "done" to g.done, "updated_at" to g.updatedAt,
+    )
+
+    fun sub(j: JSONObject) = Sub(
+        id = j.s("id"), name = j.s("name"), match = j.s("match"), amount = j.d("amount") ?: 0.0, cycle = j.s("cycle").ifBlank { "monthly" },
+        nextDue = j.s("next_due").take(10), account = j.s("account"), active = if (j.has("active")) j.b("active") else true,
+        updatedAt = j.l("updated_at"),
+    )
+    fun subJson(s: Sub) = obj(
+        "id" to s.id, "name" to s.name, "match" to s.match, "amount" to s.amount, "cycle" to s.cycle, "next_due" to s.nextDue,
+        "account" to s.account, "active" to s.active, "updated_at" to s.updatedAt,
+    )
 }
