@@ -6,8 +6,15 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,13 +46,15 @@ import `in`.anshul.finances.engine.Ingest
 import `in`.anshul.finances.notify.Notifier
 import `in`.anshul.finances.sync.Sync
 import `in`.anshul.finances.ui.AccountDetailScreen
-import `in`.anshul.finances.ui.AccountsScreen
+import `in`.anshul.finances.ui.ActivityScreen
+import `in`.anshul.finances.ui.ImportScreen
+import `in`.anshul.finances.ui.InsightsScreen
+import `in`.anshul.finances.ui.MoneyScreen
 import `in`.anshul.finances.ui.AppData
 import `in`.anshul.finances.ui.CapturesScreen
 import `in`.anshul.finances.ui.DebtsScreen
 import `in`.anshul.finances.ui.WeekScreen
 import `in`.anshul.finances.ui.GuideScreen
-import `in`.anshul.finances.ui.HistoryScreen
 import `in`.anshul.finances.ui.HomeScreen
 import `in`.anshul.finances.ui.LocalApp
 import `in`.anshul.finances.ui.LockScreen
@@ -121,18 +130,20 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val TABS = listOf(
     Tab("home", "Home", AppIcons.Home),
-    Tab("history", "History", AppIcons.History),
-    Tab("accounts", "Accounts", AppIcons.Wallet),
+    Tab("activity", "Activity", AppIcons.History),
+    Tab("money", "Money", AppIcons.Wallet),
     Tab("plan", "Plan", AppIcons.Plan),
 )
+
+private fun baseOf(route: String?) = route.orEmpty().substringBefore("?").substringBefore("/")
+private fun isTab(route: String?) = baseOf(route) in TABS.map { it.route }
 
 @Composable
 private fun Main(target: String?, onTargetHandled: () -> Unit, onDynamicColor: (Boolean) -> Unit, onDisconnected: () -> Unit) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
-    val route = entry?.destination?.route ?: "home"
-    val base = route.substringBefore("?").substringBefore("/")
-    val showBar = base in TABS.map { it.route }
+    val base = baseOf(entry?.destination?.route ?: "home")
+    val showBar = isTab(base)
 
     LaunchedEffect(target) {
         val t = target ?: return@LaunchedEffect
@@ -140,7 +151,7 @@ private fun Main(target: String?, onTargetHandled: () -> Unit, onDynamicColor: (
             t.startsWith("tx:") -> nav.navigate("tx/" + t.removePrefix("tx:"))
             t == "plan" -> nav.go("plan?tab=0")
             t == "budgets" -> nav.go("plan?tab=1")
-            t == "accounts" -> nav.go("accounts")
+            t == "accounts" -> nav.go("money")
             t == "subs" -> nav.go("plan?tab=3")
             t == "week" -> nav.navigate("week")
             t == "debts" -> nav.navigate("debts")
@@ -152,48 +163,74 @@ private fun Main(target: String?, onTargetHandled: () -> Unit, onDynamicColor: (
 
     Scaffold(
         bottomBar = {
-            if (showBar) NavigationBar {
-                TABS.forEach { tab ->
-                    NavigationBarItem(
-                        selected = base == tab.route,
-                        onClick = { nav.go(tab.route) },
-                        icon = { Icon(tab.icon, null) },
-                        label = { Text(tab.label) },
-                    )
+            AnimatedVisibility(showBar, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+                NavigationBar {
+                    TABS.forEach { tab ->
+                        NavigationBarItem(
+                            selected = base == tab.route,
+                            onClick = { nav.go(tab.route) },
+                            icon = { Icon(tab.icon, null) },
+                            label = { Text(tab.label) },
+                        )
+                    }
                 }
             }
         },
     ) { padding ->
         NavHost(
             nav, startDestination = "home", modifier = Modifier.padding(bottom = padding.calculateBottomPadding()),
-            enterTransition = { fadeIn() }, exitTransition = { fadeOut() },
+            enterTransition = {
+                if (isTab(initialState.destination.route) && isTab(targetState.destination.route)) {
+                    fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(220, delayMillis = 60), initialScale = 0.97f)
+                } else {
+                    slideInHorizontally(tween(300)) { it / 5 } + fadeIn(tween(300))
+                }
+            },
+            exitTransition = { fadeOut(tween(120)) },
+            popEnterTransition = { fadeIn(tween(250)) + scaleIn(tween(250), initialScale = 0.98f) },
+            popExitTransition = { slideOutHorizontally(tween(250)) { it / 5 } + fadeOut(tween(200)) },
         ) {
             composable("home") {
                 HomeScreen(
                     onAdd = { nav.navigate("tx/new") },
                     onOpenTx = { nav.navigate("tx/$it") },
-                    onHistory = { f -> nav.go("history?filter=$f") },
-                    onAccounts = { nav.go("accounts") },
+                    onActivity = { f -> nav.go("activity?filter=$f") },
+                    onMoney = { nav.go("money") },
                     onPlan = { t -> nav.go("plan?tab=$t") },
                     onSettings = { nav.navigate("settings") },
-                    onDebts = { nav.navigate("debts") },
-                    onWeek = { nav.navigate("week") },
                 )
             }
-            composable("history?filter={filter}", arguments = listOf(navArgument("filter") { type = NavType.StringType; defaultValue = "" })) { e ->
-                HistoryScreen(e.arguments?.getString("filter").orEmpty(), onOpenTx = { nav.navigate("tx/$it") }, onAdd = { nav.navigate("tx/new") })
+            composable("activity?filter={filter}", arguments = listOf(navArgument("filter") { type = NavType.StringType; defaultValue = "" })) { e ->
+                ActivityScreen(
+                    e.arguments?.getString("filter").orEmpty(), onOpenTx = { nav.navigate("tx/$it") }, onAdd = { nav.navigate("tx/new") },
+                    onInsights = { m -> nav.navigate("insights/$m") },
+                )
             }
-            composable("accounts") { AccountsScreen(onOpen = { nav.navigate("account/$it") }, onDebts = { nav.navigate("debts") }) }
+            composable("insights/{month}") { e ->
+                InsightsScreen(
+                    runCatching { java.time.YearMonth.parse(e.arguments?.getString("month")) }.getOrDefault(java.time.YearMonth.now()),
+                    onBack = { nav.popBackStack() },
+                )
+            }
+            composable("money") {
+                MoneyScreen(onOpen = { nav.navigate("account/$it") }, onDebts = { nav.navigate("debts") }, onImport = { nav.navigate("import?account=") })
+            }
+            composable("import?account={account}", arguments = listOf(navArgument("account") { type = NavType.StringType; defaultValue = "" })) { e ->
+                ImportScreen(e.arguments?.getString("account").orEmpty(), onBack = { nav.popBackStack() })
+            }
             composable("debts") { DebtsScreen(onBack = { nav.popBackStack() }, onOpenAccount = { nav.navigate("account/$it") }) }
             composable("week") {
-                WeekScreen(onBack = { nav.popBackStack() }, onOpenTx = { nav.navigate("tx/$it") }, onAccounts = { nav.go("accounts") })
+                WeekScreen(onBack = { nav.popBackStack() }, onOpenTx = { nav.navigate("tx/$it") }, onAccounts = { nav.go("money") })
             }
             composable("plan?tab={tab}", arguments = listOf(navArgument("tab") { type = NavType.IntType; defaultValue = 0 })) { e ->
                 PlanScreen(e.arguments?.getInt("tab") ?: 0)
             }
             composable("tx/{id}") { e -> TxEditScreen(e.arguments?.getString("id") ?: "new", onDone = { nav.popBackStack() }) }
             composable("account/{id}") { e ->
-                AccountDetailScreen(e.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() }, onOpenTx = { nav.navigate("tx/$it") })
+                AccountDetailScreen(
+                    e.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() }, onOpenTx = { nav.navigate("tx/$it") },
+                    onImport = { a -> nav.navigate("import?account=$a") },
+                )
             }
             composable("settings") {
                 SettingsScreen(

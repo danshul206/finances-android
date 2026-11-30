@@ -78,51 +78,57 @@ fun kindColors(tx: Tx): Pair<Color, Color> {
         "income", "refund", "cashback" -> money.positiveContainer to money.positive
         "transfer", "card_payment" -> cs.secondaryContainer to cs.onSecondaryContainer
         "borrow", "emi" -> money.warningContainer to money.warning
+        "adjustment" -> cs.tertiaryContainer to cs.onTertiaryContainer
         else -> cs.surfaceContainerHighest to cs.onSurfaceVariant
     }
 }
 
 fun txIcon(tx: Tx): ImageVector = when (tx.kind) {
     "expense", "fee", "income" -> AppIcons.category(tx.category)
+    "adjustment" -> AppIcons.Sync
     else -> AppIcons.kind(tx.kind)
 }
 
+private fun nameOf(id: String, accounts: List<Account>) = accounts.firstOrNull { it.id == id }?.name ?: ""
+
 fun txTitle(tx: Tx, accounts: List<Account>): String = when {
+    tx.kind == "transfer" && tx.fromAccount.isNotEmpty() && tx.toAccount.isNotEmpty() ->
+        "${nameOf(tx.fromAccount, accounts)} to ${nameOf(tx.toAccount, accounts)}"
     tx.merchant.isNotBlank() -> tx.merchant
-    tx.kind == "transfer" || tx.kind == "card_payment" ->
-        listOf(tx.fromAccount, tx.toAccount).joinToString(" to ") { id -> accounts.firstOrNull { it.id == id }?.name ?: "?" }
     else -> `in`.anshul.finances.engine.Ingest.kindLabel(tx.kind)
 }
 
-fun txSubtitle(tx: Tx, accounts: List<Account>): String {
-    fun n(id: String) = accounts.firstOrNull { it.id == id }?.name ?: ""
-    val where = when (tx.kind) {
-        "expense", "fee" -> n(tx.fromAccount)
-        "income", "refund", "cashback" -> n(tx.toAccount)
-        else -> listOf(n(tx.fromAccount).ifBlank { "Unknown" }, n(tx.toAccount).ifBlank { "Unknown" }).joinToString(" → ")
-    }
-    val what = when (tx.kind) {
-        "expense", "fee", "income" -> tx.category
-        else -> `in`.anshul.finances.engine.Ingest.kindLabel(tx.kind)
-    }
-    return listOf(what, where, Dates.time(tx.datetime)).filter { it.isNotBlank() }.joinToString(" · ")
+/** One short line under the title: the category for spending, otherwise what kind of movement it was. */
+fun txSubtitle(tx: Tx, accounts: List<Account>): String = when (tx.kind) {
+    "expense", "fee" -> tx.category.ifBlank { "Other" }
+    "income" -> tx.category.ifBlank { "Received" }
+    "transfer" -> "Between your accounts"
+    "card_payment" -> nameOf(tx.toAccount, accounts).ifBlank { "Card or loan" } + " payment"
+    "emi" -> "EMI" + nameOf(tx.toAccount, accounts).let { if (it.isBlank()) "" else " · $it" }
+    "borrow" -> "Borrowed"
+    "adjustment" -> "Correction"
+    else -> `in`.anshul.finances.engine.Ingest.kindLabel(tx.kind)
 }
 
-/** Positive for money coming in to your own accounts from outside, negative for spending. */
+/** +1 money in from outside, -1 money spent, 0 moved between your own accounts. */
 fun txSign(tx: Tx): Int = when (tx.kind) {
-    "income", "refund", "cashback" -> 1
+    "income", "refund", "cashback", "borrow" -> 1
     "expense", "fee" -> -1
-    "borrow" -> 1
+    "adjustment" -> if (tx.toAccount.isNotEmpty()) 1 else -1
     else -> 0
 }
 
+/**
+ * A transaction row. [accountId] shows the amount from that account's point of view and,
+ * with [balanceAfter], the running balance like a passbook.
+ */
 @Composable
-fun TxRow(tx: Tx, accounts: List<Account>, onClick: () -> Unit) {
+fun TxRow(tx: Tx, accounts: List<Account>, modifier: Modifier = Modifier, accountId: String? = null, balanceAfter: Double? = null, onClick: () -> Unit) {
     val (bg, fg) = kindColors(tx)
-    val sign = txSign(tx)
     val money = LocalMoneyColors.current
+    val sign = if (accountId != null) (if (tx.toAccount == accountId) 1 else -1) else txSign(tx)
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = modifier.clickable(onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { IconBadge(txIcon(tx), bg, fg) },
         headlineContent = { Text(txTitle(tx, accounts), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -136,15 +142,23 @@ fun TxRow(tx: Tx, accounts: List<Account>, onClick: () -> Unit) {
             }
         },
         trailingContent = {
-            Text(
-                when (sign) {
-                    1 -> "+" + Money.format(tx.amount)
-                    -1 -> "−" + Money.format(tx.amount)
-                    else -> Money.format(tx.amount)
-                },
-                style = MaterialTheme.typography.titleMedium,
-                color = if (sign == 1) money.positive else MaterialTheme.colorScheme.onSurface,
-            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    when (sign) {
+                        1 -> "+" + Money.format(tx.amount)
+                        -1 -> "−" + Money.format(tx.amount)
+                        else -> Money.format(tx.amount)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (sign == 1) money.positive else MaterialTheme.colorScheme.onSurface,
+                )
+                if (balanceAfter != null) {
+                    Text(
+                        Money.format(balanceAfter), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         },
     )
 }

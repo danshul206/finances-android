@@ -260,16 +260,20 @@ fun GuideScreen(onBack: () -> Unit) {
         "Transfers and card bills" to "Moving money between your own accounts is not spending. When the app sees money leave SBI and the same amount arrive in Slice, it joins them into one transfer. " +
             "Card bill payments through CRED are joined the same way, up to three days apart.",
         "Categories that learn" to "When you change a category and leave Remember on, every future payment to that shop gets the same category, and older unchecked ones are fixed too.",
-        "Balances" to "Bank messages that show a balance or available limit reset the account to that figure. Between those, payments are added and taken away. " +
-            "Loans need a manual update now and then, since EMIs include interest. Use Update balance on the account.",
-        "Safe to spend" to "Your everyday budgets are added up, this month's everyday spending is taken away, and the rest is split over the days left. " +
-            "Bills and subscriptions are left out because they are fixed.",
-        "Weekly check" to "On Sundays you get a reminder to compare balances with your bank and card apps. Enter the real figure and the app records the difference.",
+        "Balances" to "Each account starts from one balance on one date. After that, money in is added and money out is taken away, so every figure can be traced in the account's passbook. " +
+            "Open an account in Money to see each payment with the balance right after it.",
+        "When a balance looks wrong" to "Open the account and tap Update balance. Enter what your bank or card app shows. The app adds a Correction for the difference, so the balance matches straight away and you can still see what changed. " +
+            "Bank messages that include the balance do the same on their own.",
+        "Bank statements" to "Money, Import statement takes the Excel or CSV statement from your bank, including password-protected SBI files. Payments already in the app are matched, not doubled, and the statement's closing balance is checked. PDF statements are not supported yet.",
+        "Safe to spend" to "Two limits, and the lower one is shown. Cash: what is in your bank accounts, minus card and loan payments due before payday, split over the days to payday. " +
+            "Budget: what is left of your everyday budgets this month, split over the days left. Tap the card on Home to see the working.",
+        "Activity and breakdown" to "Activity lists every payment by month with filters for spending, money in, bills and borrows. Breakdown compares each category with your usual month and shows where you paid most. " +
+            "Places to sort lists shops still in Other: pick a category once and every payment there is fixed.",
+        "Weekly check" to "On Sundays you get a reminder to compare balances with your bank and card apps.",
         "To-dos tick themselves" to "When a payment matches an open to-do (same amount, the same account if the to-do names one, within a week of the due date), it is ticked off and you get a note. Monthly to-dos get their next copy.",
-        "Debt payoff" to "Accounts, Debt payoff plan shows when each loan clears at the current pace. Move the What if slider or enter a one-time amount to see the new date and the interest saved. Extra goes to the highest interest first unless you pick a loan.",
-        "Subscriptions" to "Payments that repeat each month are suggested in Plan, Subscriptions. Tracked ones remind you the day before they renew, and move to the next date when the payment comes in.",
-        "Goals" to "Add what you are saving for with a target and a date. The app shows how much to put aside each month.",
-        "Widget and Sunday summary" to "Long-press the home screen, Widgets, Finances, for today's safe to spend and the next to-do. On Sunday evening you get a summary of the week.",
+        "Debt payoff" to "Money, Debt-free by shows when each loan clears at the current pace. Move the What if slider or enter a one-time amount to see the new date and the interest saved.",
+        "Subscriptions and goals" to "Payments that repeat each month are suggested in Plan, Subscriptions, and remind you the day before they renew. Goals show how much to put aside each month.",
+        "Widgets" to "Long-press the home screen, then Widgets, Finances. There are five: Safe to spend, Up next (the next four to-dos), Balances, Debt-free date, and a quick Add button.",
         "Your sheet" to "Everything is copied to the Finances App Google Sheet within a minute when you are online. You can edit the sheet too; changes come back on the next sync.",
     )
     Scaffold(

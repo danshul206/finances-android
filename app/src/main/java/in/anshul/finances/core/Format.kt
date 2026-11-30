@@ -67,7 +67,8 @@ object Dates {
     private val shortFmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
     private val timeFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
     private val monthFmt = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
-    val sheetDateTime: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    val sheetDateTime: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+    private val sheetMinutes: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     val sheetDate: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
     fun toLocal(ms: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZONE)
@@ -84,8 +85,12 @@ object Dates {
         val t = s.trim()
         if (t.isEmpty()) return null
         return runCatching { ms(LocalDateTime.parse(t, sheetDateTime)) }.getOrNull()
+            ?: runCatching { ms(LocalDateTime.parse(t.take(16), sheetMinutes)) }.getOrNull()
             ?: runCatching { startOfDay(LocalDate.parse(t.take(10))) }.getOrNull()
     }
+
+    /** Drop milliseconds: the sheet keeps seconds. */
+    fun second(ms: Long): Long = ms - ms % 1000
 
     fun dayLabel(d: LocalDate, today: LocalDate = today()): String = when (ChronoUnit.DAYS.between(d, today)) {
         0L -> "Today"

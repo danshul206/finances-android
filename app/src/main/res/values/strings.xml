@@ -4,4 +4,13 @@
     <string name="widget_label">Safe to spend today</string>
     <string name="widget_add">Add a payment</string>
     <string name="widget_description">Today\'s safe-to-spend, this month\'s progress and what is due next.</string>
+    <string name="widget_upnext_description">Your next bills, EMIs and to-dos.</string>
+    <string name="widget_balances_description">What is in your accounts and what you owe.</string>
+    <string name="widget_debt_description">When you will be debt-free, and how much is paid off.</string>
+    <string name="widget_add_description">One tap to add a payment.</string>
+    <string name="widget_name_safe">Safe to spend</string>
+    <string name="widget_name_upnext">Up next</string>
+    <string name="widget_name_balances">Your money</string>
+    <string name="widget_name_debt">Debt-free</string>
+    <string name="widget_name_add">Quick add</string>
 </resources>

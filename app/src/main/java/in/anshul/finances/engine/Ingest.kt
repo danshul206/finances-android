@@ -43,7 +43,7 @@ object Ingest {
     private fun sha(s: String): String =
         MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
 
-    private fun regex(p: String?): Regex? = p?.takeIf { it.isNotBlank() }?.let { runCatching { Regex(it, RegexOption.IGNORE_CASE) }.getOrNull() }
+    fun regex(p: String?): Regex? = p?.takeIf { it.isNotBlank() }?.let { runCatching { Regex(it, RegexOption.IGNORE_CASE) }.getOrNull() }
 
     suspend fun config(dao: FinDao): ParserConfig {
         val accounts = dao.accounts()
@@ -105,12 +105,12 @@ object Ingest {
     ): Outcome {
         val acc = e.accountId ?: return Outcome("unknown", "Unknown account")
         val account = accounts.first { it.id == acc }
-        val t = Dates.minute(e.time)
+        val t = Dates.second(e.time)
         val near = dao.txBetween(t - CARD_WINDOW, t + CARD_WINDOW)
 
         // 1. Same payment seen before (SMS and notification, or a pending and a successful message).
         val dup = near.firstOrNull {
-            abs(it.datetime - t) <= DUP_WINDOW && abs(it.amount - e.amount) < 0.005 && sameSide(it, acc, e.dir) &&
+            it.kind != "adjustment" && abs(it.datetime - t) <= DUP_WINDOW && abs(it.amount - e.amount) < 0.005 && sameSide(it, acc, e.dir) &&
                 (it.ref.isEmpty() || e.ref.isEmpty() || it.ref == e.ref)
         }
         if (dup != null) {
@@ -196,32 +196,56 @@ object Ingest {
 
     fun kindLabel(kind: String) = when (kind) {
         "expense" -> "Spent"; "income" -> "Received"; "transfer" -> "Moved"; "card_payment" -> "Paid bill"
-        "emi" -> "EMI"; "borrow" -> "Borrowed"; "fee" -> "Fee"; "refund" -> "Refund"; "cashback" -> "Cashback"
+        "emi" -> "EMI"; "borrow" -> "Borrowed"; "fee" -> "Fee"; "refund" -> "Refund"; "cashback" -> "Cashback"; "adjustment" -> "Correction"
         else -> kind.replaceFirstChar { it.uppercase() }
     }
 
     fun ruleKey(merchant: String) = `in`.anshul.finances.core.merchantKey(merchant)
 
-    private fun learned(rules: List<Rule>, merchant: String, kind: String): String? {
+    fun learned(rules: List<Rule>, merchant: String, kind: String): String? {
         val m = ruleKey(merchant)
         if (m.isBlank()) return null
         return rules.filter { !it.deleted && it.kind == kind && it.match.isNotBlank() && m.contains(ruleKey(it.match)) }
             .maxByOrNull { it.match.length }?.category
     }
 
+    /**
+     * Bank messages often carry the balance after the payment. When it differs from what the app has,
+     * a visible correction is added so the app matches the bank again. Cards with EMIs are skipped,
+     * because their available limit also counts blocked EMI amounts.
+     */
     private suspend fun checkpoint(dao: FinDao, account: Account, e: ParsedEvent, txTime: Long) {
         val fig = e.balanceFigure ?: return
-        val (bal, note) = if (account.type == "card") {
-            val limit = account.creditLimit ?: return
-            -(limit - fig) to "Available limit ${Money.format(fig, paise = true)}"
-        } else {
-            fig to "Balance from message"
+        val bank: Double = when (account.type) {
+            "bank", "cash" -> fig
+            "card" -> {
+                val limit = account.creditLimit ?: return
+                if (dao.loans().any { it.id == account.id && !it.deleted }) return
+                -(limit - fig)
+            }
+            else -> return
         }
-        dao.upsertCheckpoints(
+        val at = txTime + 1_000
+        val cps = dao.checkpoints()
+        if (Balances.opening(account.id, cps) == null) {
+            dao.upsertCheckpoints(
+                listOf(Checkpoint(newId(), account.id, at, Math.round(bank * 100) / 100.0, "opening", "First balance seen in a bank message", now(), dirty = true)),
+            )
+            return
+        }
+        // Old messages (read back from the inbox) are history: the statement or later messages already cover them.
+        if (now() - txTime > 2 * 24 * 60 * MIN) return
+        val app = Balances.state(account, dao.txs(), cps, upTo = txTime).balance
+        val diff = Math.round((bank - app) * 100) / 100.0
+        if (kotlin.math.abs(diff) < 1.0) return
+        dao.upsertTx(
             listOf(
-                Checkpoint(
-                    id = newId(), account = account.id, datetime = txTime + 30_000, balance = Math.round(bal * 100) / 100.0,
-                    source = "sms", note = note, updatedAt = now(), dirty = true,
+                Tx(
+                    id = newId(), datetime = at, amount = kotlin.math.abs(diff),
+                    fromAccount = if (diff < 0) account.id else "", toAccount = if (diff > 0) account.id else "",
+                    kind = "adjustment", merchant = "Matched to bank balance",
+                    note = "Bank message said ${Money.format(bank, paise = true)}, app had ${Money.format(app, paise = true)}",
+                    source = "sms", updatedAt = now(), dirty = true,
                 ),
             ),
         )
@@ -307,7 +331,7 @@ object Ingest {
     }
 
     private suspend fun findMatch(dao: FinDao, dir: Dir, amount: Double, time: Long): Tx? {
-        val t = Dates.minute(time)
+        val t = Dates.second(time)
         return dao.txBetween(t - 20 * MIN, t + 20 * MIN).firstOrNull {
             abs(it.amount - amount) < 0.005 && if (dir == Dir.OUT) it.fromAccount.isNotEmpty() else it.toAccount.isNotEmpty()
         }

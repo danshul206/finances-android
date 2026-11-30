@@ -3,7 +3,7 @@ package `in`.anshul.finances.parse
 object Categories {
     val SPENDING = listOf(
         "Groceries and fuel", "Food outside", "Bills", "Subscriptions", "Shopping", "Games", "Health",
-        "Personal care", "Travel", "Family and friends", "Fees and charges", "Other",
+        "Personal care", "Travel", "Family and friends", "Cash", "Fees and charges", "Other",
     )
     val INCOME = listOf("Salary", "Freelance", "Refund", "Cashback", "Other income")
 

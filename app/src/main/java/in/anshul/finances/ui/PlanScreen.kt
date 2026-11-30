@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.math.max
 import java.time.ZoneOffset
 
 private val PLAN_TABS = listOf("To-dos", "Budgets", "Goals", "Subscriptions")
@@ -255,14 +256,17 @@ private fun BudgetList(onEdit: (Budget) -> Unit) {
     val txs by app.txs.collectAsState(initial = emptyList())
     val ym = YearMonth.from(Dates.today())
     val month = remember(txs) { Insights.month(txs, ym) }
-    val safe = remember(budgets, txs) { Insights.safeToSpend(budgets, txs) }
+    val safe = remember(budgets, txs) { Insights.safeToSpend(budgets, txs, emptyList(), emptyList()) }
     val cs = MaterialTheme.colorScheme
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             InfoCard(
-                AppIcons.Info, "How safe to spend works",
-                "Budgets for everyday spending are added up, then what you have spent this month is taken away, and the rest is split across the days left. " +
-                    "Bills and subscriptions are left out because they are fixed. Today: ${Money.format(safe.perDay)} a day.",
+                AppIcons.Info, "How budgets feed safe to spend",
+                if (safe.hasBudgets)
+                    "Everyday budgets add up to ${Money.format(safe.pool)}. ${Money.format(max(0.0, safe.left))} is left for the ${safe.daysLeft} days remaining, " +
+                        "so today's share is ${Money.format(max(0.0, safe.budgetToday))}. Home shows the lower of this and what your bank balance allows."
+                else
+                    "Add a budget for everyday spending, like food or travel. Home will then keep your daily spending inside it. Bills and EMIs are left out.",
                 cs.surfaceContainer, cs.onSurface,
             )
         }

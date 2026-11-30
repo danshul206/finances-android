@@ -50,21 +50,157 @@ class Repo(private val ctx: Context) {
         Work.syncSoon(ctx)
     }
 
-    /** Records the real balance. Returns the difference from what the app showed (real minus app). */
+    /**
+     * Records the real balance by adding a visible correction for the difference.
+     * Returns the difference (real minus what the app showed).
+     */
     suspend fun reconcile(account: Account, real: Double): Double {
         val shown = Balances.of(account.id, dao.accounts(), dao.txs(), dao.checkpoints())
         val diff = Math.round((real - shown) * 100) / 100.0
-        val note = if (diff == 0.0) "Matched the app" else "App showed ${Money.format(shown, paise = true)}, difference ${Money.format(diff, paise = true, sign = true)}"
-        dao.upsertCheckpoints(
+        if (kotlin.math.abs(diff) < 0.01) return 0.0
+        dao.upsertTx(
             listOf(
-                Checkpoint(
-                    id = newId(), account = account.id, datetime = Dates.minute(now()) + 59_000, balance = real,
-                    source = "manual", note = note, updatedAt = now(), dirty = true,
+                Tx(
+                    id = newId(), datetime = Dates.second(now()), amount = kotlin.math.abs(diff),
+                    fromAccount = if (diff < 0) account.id else "", toAccount = if (diff > 0) account.id else "",
+                    kind = "adjustment", merchant = "Balance corrected",
+                    note = "App showed ${Money.format(shown, paise = true)}, you entered ${Money.format(real, paise = true)}",
+                    source = "manual", updatedAt = now(), dirty = true,
                 ),
             ),
         )
         Work.syncSoon(ctx)
         return diff
+    }
+
+    /** Sets the category for every payment to a place and remembers it for new ones. */
+    suspend fun setPlaceCategory(key: String, category: String): Int {
+        val stamp = now()
+        val k = `in`.anshul.finances.core.merchantKey(key)
+        val existing = dao.rules().firstOrNull { `in`.anshul.finances.core.merchantKey(it.match) == k && it.kind == "expense" }
+        dao.upsertRules(listOf((existing ?: Rule(newId(), k, category, "expense")).copy(category = category, updatedAt = stamp, dirty = true)))
+        val rows = dao.txs().filter { (it.kind == "expense" || it.kind == "fee") && `in`.anshul.finances.core.merchantKey(it.merchant) == k }
+        dao.upsertTx(rows.map { it.copy(category = category, needsReview = false, updatedAt = stamp, dirty = true) })
+        Work.syncSoon(ctx)
+        return rows.size
+    }
+
+    data class ImportResult(
+        val rows: Int, val added: Int, val matched: Int, val from: LocalDate?, val to: LocalDate?,
+        val closing: Double?, val correction: Double,
+    )
+
+    private fun pairs(s: String?): Map<String, String> = s.orEmpty().split('|').mapNotNull { p ->
+        val i = p.lastIndexOf(':'); if (i <= 0) null else p.substring(0, i).trim() to p.substring(i + 1).trim()
+    }.toMap()
+
+    /**
+     * Adds a bank statement to an account. Payments already in the app are matched, not doubled.
+     * The statement's closing balance is then checked, and any gap is shown as a correction.
+     */
+    suspend fun importStatement(accountId: String, st: `in`.anshul.finances.statement.Statement): ImportResult {
+        val accounts = dao.accounts()
+        val account = accounts.first { it.id == accountId }
+        val set = dao.settings().associate { it.id to it.value }
+        val cfg = `in`.anshul.finances.statement.ClassifyConfig(
+            selfIds = set["self_upi"].orEmpty().split('|').map { it.trim() }.filter { it.isNotEmpty() },
+            selfName = Ingest.regex(set["self_name_pattern"]),
+            salary = Ingest.regex(set["salary_pattern"]),
+            bankCodes = pairs(set["bank_codes"]).mapKeys { it.key.uppercase() },
+            payees = pairs(set["payees"]),
+            accountTypes = accounts.associate { it.id to it.type },
+        )
+        val rules = dao.rules()
+        val existing = dao.txs()
+        val used = HashSet<String>()
+        val updates = ArrayList<Tx>()
+        val added = ArrayList<Tx>()
+        val perDay = HashMap<LocalDate, Int>()
+        var matched = 0
+        val stamp = now()
+        fun days(ms: Long, d: LocalDate) = kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(Dates.date(ms), d))
+        for (r in st.rows) {
+            val ref = `in`.anshul.finances.statement.Classifier.ref(r.details)
+            val same = existing.firstOrNull {
+                it.id !in used && it.kind != "adjustment" && kotlin.math.abs(it.amount - r.amount) < 0.005 &&
+                    (if (r.isDebit) it.fromAccount == accountId else it.toAccount == accountId) && days(it.datetime, r.date) <= 1
+            }
+            if (same != null) {
+                used += same.id; matched++
+                if (same.ref.isBlank() && ref.isNotBlank()) updates += same.copy(ref = ref, updatedAt = stamp, dirty = true)
+                continue
+            }
+            val c = `in`.anshul.finances.statement.Classifier.classify(r.details, r.isDebit, cfg)
+            if (c.counter.isNotEmpty()) {
+                val half = existing.firstOrNull {
+                    it.id !in used && kotlin.math.abs(it.amount - r.amount) < 0.005 && days(it.datetime, r.date) <= 3 &&
+                        if (r.isDebit) it.toAccount == c.counter && (it.fromAccount.isEmpty() || it.guessed)
+                        else it.fromAccount == c.counter && (it.toAccount.isEmpty() || it.guessed)
+                }
+                if (half != null) {
+                    used += half.id; matched++
+                    updates += half.copy(
+                        fromAccount = if (r.isDebit) accountId else half.fromAccount, toAccount = if (r.isDebit) half.toAccount else accountId,
+                        guessed = false, needsReview = false, ref = half.ref.ifBlank { ref }, updatedAt = stamp, dirty = true,
+                    )
+                    continue
+                }
+            }
+            val n = perDay.getOrDefault(r.date, 0); perDay[r.date] = n + 1
+            val from = if (r.isDebit) accountId else c.counter
+            val to = if (r.isDebit) c.counter else accountId
+            val category = when (c.kind) {
+                "expense", "fee" -> Ingest.learned(rules, c.merchant, "expense") ?: c.category.ifBlank { `in`.anshul.finances.parse.Categories.guess(c.merchant) ?: "Other" }
+                "income" -> Ingest.learned(rules, c.merchant, "income") ?: c.category.ifBlank { "Other income" }
+                "refund", "cashback" -> c.category
+                else -> ""
+            }
+            val merchant = if (c.kind == "transfer" && from.isNotEmpty() && to.isNotEmpty()) Ingest.transferName(accounts, from, to) else c.merchant
+            added += Tx(
+                id = newId(), datetime = Dates.ms(r.date.atTime(9, 0).plusMinutes(n.toLong())), amount = r.amount,
+                fromAccount = from, toAccount = to, kind = c.kind, merchant = merchant, category = category,
+                source = "statement", ref = ref, updatedAt = stamp, dirty = true,
+                needsReview = c.kind == "expense" && category == "Other", guessed = c.counter.isEmpty() && c.kind == "card_payment",
+            )
+        }
+        dao.upsertTx(updates + added)
+
+        val start = st.from
+        val opening = st.opening
+        if (start != null && opening != null) {
+            val op = Balances.opening(accountId, dao.checkpoints())
+            val startMs = Dates.startOfDay(start)
+            if (op == null || op.datetime > startMs) {
+                dao.upsertCheckpoints(
+                    listOf(
+                        (op ?: Checkpoint(newId(), accountId, startMs, opening, "opening"))
+                            .copy(datetime = startMs, balance = Math.round(opening * 100) / 100.0, source = "opening", note = "From the bank statement", updatedAt = stamp, dirty = true),
+                    ),
+                )
+            }
+        }
+        var correction = 0.0
+        val end = st.to
+        val closing = st.closing
+        if (end != null && closing != null) {
+            val endMs = Dates.startOfDay(end.plusDays(1)) - 1000
+            val app = Balances.state(account, dao.txs(), dao.checkpoints(), upTo = endMs).balance
+            correction = Math.round((closing - app) * 100) / 100.0
+            if (kotlin.math.abs(correction) >= 0.01) {
+                dao.upsertTx(
+                    listOf(
+                        Tx(
+                            id = newId(), datetime = endMs, amount = kotlin.math.abs(correction),
+                            fromAccount = if (correction < 0) accountId else "", toAccount = if (correction > 0) accountId else "",
+                            kind = "adjustment", merchant = "Matched to statement",
+                            note = "Statement closing balance ${Money.format(closing, paise = true)}", source = "statement", updatedAt = stamp, dirty = true,
+                        ),
+                    ),
+                )
+            }
+        }
+        Work.syncSoon(ctx)
+        return ImportResult(st.rows.size, added.size, matched, st.from, st.to, closing, correction)
     }
 
     /** Opening balance at the start of tracking. */

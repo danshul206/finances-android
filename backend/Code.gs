@@ -23,7 +23,7 @@ var TABLES = {
 // Columns that must stay text, so "0465" or a 12-digit reference is not turned into a number.
 var TEXT_COLS = ['id', 'name', 'type', 'last4', 'from_account', 'to_account', 'account', 'kind', 'merchant', 'category',
   'note', 'source', 'ref', 'title', 'repeat', 'match', 'value', 'schedule', 'balance_is', 'cycle'];
-var DATETIME_COLS = { datetime: 'yyyy-MM-dd HH:mm', due: 'yyyy-MM-dd', target_date: 'yyyy-MM-dd', next_due: 'yyyy-MM-dd' };
+var DATETIME_COLS = { datetime: 'yyyy-MM-dd HH:mm:ss', due: 'yyyy-MM-dd', target_date: 'yyyy-MM-dd', next_due: 'yyyy-MM-dd' };
 var MAX_TRIES = 5;
 
 function doPost(e) {
