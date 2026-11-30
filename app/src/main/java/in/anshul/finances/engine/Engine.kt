@@ -29,9 +29,11 @@ data class AccountState(
 object Balances {
     fun compute(accounts: List<Account>, txs: List<Tx>, checkpoints: List<Checkpoint>, at: Long = now()): Map<String, AccountState> {
         val cpBy = checkpoints.filter { !it.deleted && it.datetime <= at }.groupBy { it.account }
+        // Before tracking starts, the opening balance is the best figure we have. Older history is not counted.
+        val openings = checkpoints.filter { !it.deleted && it.source == "opening" }.groupBy { it.account }
         val result = LinkedHashMap<String, AccountState>()
         for (a in accounts) {
-            val cp = cpBy[a.id]?.maxByOrNull { it.datetime }
+            val cp = cpBy[a.id]?.maxByOrNull { it.datetime } ?: openings[a.id]?.minByOrNull { it.datetime }
             val base = cp?.balance ?: 0.0
             val since = cp?.datetime ?: Long.MIN_VALUE
             var bal = base
