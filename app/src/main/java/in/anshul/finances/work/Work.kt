@@ -1,0 +1,102 @@
+package `in`.anshul.finances.work
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import `in`.anshul.finances.capture.InboxScanner
+import `in`.anshul.finances.core.Dates
+import `in`.anshul.finances.core.now
+import `in`.anshul.finances.data.AppDb
+import `in`.anshul.finances.data.Prefs
+import `in`.anshul.finances.engine.Ingest
+import `in`.anshul.finances.notify.Notifier
+import `in`.anshul.finances.sync.Sync
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.util.concurrent.TimeUnit
+
+object Work {
+    private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+    fun schedule(ctx: Context) {
+        val wm = WorkManager.getInstance(ctx)
+        wm.enqueueUniquePeriodicWork(
+            "sync", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS).setConstraints(online).build(),
+        )
+        wm.enqueueUniquePeriodicWork(
+            "daily", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<DailyWorker>(24, TimeUnit.HOURS)
+                .setInitialDelay(untilNext(LocalTime.of(8, 30)), TimeUnit.MILLISECONDS).build(),
+        )
+    }
+
+    fun syncSoon(ctx: Context) {
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            "sync-now", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<SyncWorker>().setInitialDelay(8, TimeUnit.SECONDS).setConstraints(online).build(),
+        )
+    }
+
+    fun resolveLater(ctx: Context) {
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            "resolve", ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<ResolveWorker>().setInitialDelay(11, TimeUnit.MINUTES).build(),
+        )
+    }
+
+    private fun untilNext(t: LocalTime): Long {
+        val now = LocalDateTime.now(`in`.anshul.finances.core.ZONE)
+        var next = now.toLocalDate().atTime(t)
+        if (!next.isAfter(now)) next = next.plusDays(1)
+        return Duration.between(now, next).toMillis()
+    }
+}
+
+class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val r = Sync.run(applicationContext)
+        return if (r.ok || r.authError || runAttemptCount > 4) Result.success() else Result.retry()
+    }
+}
+
+class ResolveWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        Ingest.resolvePending(applicationContext)
+        return Result.success()
+    }
+}
+
+/** Runs each morning: catches up on missed messages, sends reminders, and asks for the weekly balance check on Sundays. */
+class DailyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        InboxScanner.catchUp(ctx)
+        Ingest.resolvePending(ctx)
+        val dao = AppDb.get(ctx).dao()
+        val today = Dates.today()
+        val open = dao.todos().filter { !it.done }
+        val due = open.filter { runCatching { !LocalDate.parse(it.due).isAfter(today) }.getOrDefault(false) }
+        val tomorrow = open.filter { it.due == today.plusDays(1).toString() && it.amount != null }
+        Notifier.todos(ctx, due, "Due today")
+        Notifier.todos(ctx, tomorrow, "Due tomorrow")
+        val prefs = Prefs(ctx)
+        if (today.dayOfWeek == DayOfWeek.SUNDAY && now() - prefs.lastReconcileReminder > 5L * 24 * 3600 * 1000) {
+            Notifier.reconcile(ctx)
+            prefs.lastReconcileReminder = now()
+        }
+        dao.trimCaptures(now() - 90L * 24 * 3600 * 1000)
+        Sync.run(ctx)
+        return Result.success()
+    }
+}

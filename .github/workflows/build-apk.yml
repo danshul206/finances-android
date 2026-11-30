@@ -22,22 +22,37 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      # Debug build: signed automatically, so it installs straight on your phone.
-      - name: Build
-        run: gradle assembleDebug --no-daemon
+      # The SIGNING_KEY secret keeps the same signature on every build, so updates install over the old app.
+      - name: Signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            PW="${SIGNING_KEY%%:*}"
+            echo "::add-mask::$PW"
+            printf '%s' "${SIGNING_KEY#*:}" | base64 -d > "$RUNNER_TEMP/finances.p12"
+            echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/finances.p12" >> "$GITHUB_ENV"
+            echo "SIGNING_PASSWORD=$PW" >> "$GITHUB_ENV"
+          else
+            echo "::warning::SIGNING_KEY secret is not set. This build uses a temporary key, so it cannot update an existing install."
+          fi
+
+      - name: Test and build
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: gradle testReleaseUnitTest assembleRelease --no-daemon
 
       - name: Rename
-        run: cp app/build/outputs/apk/debug/app-debug.apk Finances.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Finances.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: Finances-APK
           path: Finances.apk
 
-      # Publish the APK on the repo's Releases page so it downloads directly on the phone.
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.${{ github.run_number }}"
+          TAG="v2.0.${{ github.run_number }}"
           gh release create "$TAG" Finances.apk --title "Finances $TAG" --notes "Install Finances.apk on your phone." --latest

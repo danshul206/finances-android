@@ -1,442 +1,202 @@
 package `in`.anshul.finances
 
-import android.annotation.SuppressLint
-import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import `in`.anshul.finances.ui.theme.DarkBackground
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import `in`.anshul.finances.capture.InboxScanner
+import `in`.anshul.finances.data.Prefs
+import `in`.anshul.finances.engine.Ingest
+import `in`.anshul.finances.notify.Notifier
+import `in`.anshul.finances.sync.Sync
+import `in`.anshul.finances.ui.AccountDetailScreen
+import `in`.anshul.finances.ui.AccountsScreen
+import `in`.anshul.finances.ui.AppData
+import `in`.anshul.finances.ui.CapturesScreen
+import `in`.anshul.finances.ui.GuideScreen
+import `in`.anshul.finances.ui.HistoryScreen
+import `in`.anshul.finances.ui.HomeScreen
+import `in`.anshul.finances.ui.LocalApp
+import `in`.anshul.finances.ui.LockScreen
+import `in`.anshul.finances.ui.PlanScreen
+import `in`.anshul.finances.ui.SettingsScreen
+import `in`.anshul.finances.ui.SetupFlow
+import `in`.anshul.finances.ui.TxEditScreen
+import `in`.anshul.finances.ui.icons.AppIcons
 import `in`.anshul.finances.ui.theme.FinancesTheme
-import `in`.anshul.finances.ui.theme.LightBackground
-
-private const val APP_URL =
-    "https://script.google.com/macros/s/AKfycbzBnPtc9rJPO5Kw1QCnczXo9qzT8KF1vWBi30M7mEh_zMLdwxgok0P3k65Oz2pc2W6rzw/exec"
-
-private val INTERNAL_SCHEMES = setOf("about", "data", "blob", "javascript")
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-
-    private var webViewRef: WebView? = null
+    private val target = mutableStateOf<String?>(null)
+    private val locked = mutableStateOf(false)
+    private var stoppedAt = 0L
+    private lateinit var prefs: Prefs
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val initialDark =
-            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
-        applyEdgeToEdge(initialDark)
         super.onCreate(savedInstanceState)
-
+        enableEdgeToEdge()
+        prefs = Prefs(this)
+        locked.value = prefs.setupDone && prefs.lockEnabled && prefs.hasPin
+        target.value = intent?.getStringExtra(Notifier.EXTRA_OPEN)
+        val data = AppData(applicationContext)
         setContent {
-            val darkTheme = isSystemInDarkTheme()
-            SideEffect {
-                applyEdgeToEdge(darkTheme)
-            }
-
-            FinancesTheme(darkTheme = darkTheme) {
-                FinancesScreen(
-                    onWebViewCreated = { webViewRef = it },
-                )
+            var dynamic by remember { mutableStateOf(prefs.dynamicColor) }
+            var setup by remember { mutableStateOf(prefs.setupDone) }
+            CompositionLocalProvider(LocalApp provides data) {
+                FinancesTheme(dynamic = dynamic) {
+                    Surface(color = MaterialTheme.colorScheme.surface) {
+                        when {
+                            !setup -> SetupFlow(onDone = { setup = true })
+                            locked.value -> LockScreen(prefs) { locked.value = false }
+                            else -> Main(
+                                target = target.value, onTargetHandled = { target.value = null },
+                                onDynamicColor = { dynamic = it }, onDisconnected = { setup = false },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        webViewRef?.onResume()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(Notifier.EXTRA_OPEN)?.let { target.value = it }
     }
 
-    override fun onPause() {
-        webViewRef?.onPause()
-        CookieManager.getInstance().flush()
-        super.onPause()
+    override fun onStart() {
+        super.onStart()
+        if (stoppedAt > 0 && SystemClock.elapsedRealtime() - stoppedAt > 60_000 && prefs.lockEnabled && prefs.hasPin && prefs.setupDone) {
+            locked.value = true
+        }
+        if (prefs.setupDone) {
+            val ctx = applicationContext
+            lifecycleScope.launch {
+                InboxScanner.catchUp(ctx)
+                Ingest.resolvePending(ctx)
+                Sync.run(ctx)
+            }
+        }
     }
 
     override fun onStop() {
-        CookieManager.getInstance().flush()
         super.onStop()
-    }
-
-    override fun onDestroy() {
-        webViewRef?.destroy()
-        webViewRef = null
-        super.onDestroy()
-    }
-
-    private fun applyEdgeToEdge(darkTheme: Boolean) {
-        val barColor = (if (darkTheme) DarkBackground else LightBackground).toArgb()
-        enableEdgeToEdge(
-            statusBarStyle = if (darkTheme) {
-                SystemBarStyle.dark(barColor)
-            } else {
-                SystemBarStyle.light(barColor, barColor)
-            },
-            navigationBarStyle = if (darkTheme) {
-                SystemBarStyle.dark(barColor)
-            } else {
-                SystemBarStyle.light(barColor, barColor)
-            },
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-        }
+        stoppedAt = SystemClock.elapsedRealtime()
     }
 }
 
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
+
+private val TABS = listOf(
+    Tab("home", "Home", AppIcons.Home),
+    Tab("history", "History", AppIcons.History),
+    Tab("accounts", "Accounts", AppIcons.Wallet),
+    Tab("plan", "Plan", AppIcons.Plan),
+)
+
 @Composable
-private fun FinancesScreen(
-    onWebViewCreated: (WebView) -> Unit,
-) {
-    val context = LocalContext.current
-    val backgroundColor = MaterialTheme.colorScheme.background
-    val backgroundArgb = backgroundColor.toArgb()
+private fun Main(target: String?, onTargetHandled: () -> Unit, onDynamicColor: (Boolean) -> Unit, onDisconnected: () -> Unit) {
+    val nav = rememberNavController()
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route ?: "home"
+    val base = route.substringBefore("?").substringBefore("/")
+    val showBar = base in TABS.map { it.route }
 
-    var webView by remember { mutableStateOf<WebView?>(null) }
-    var isOffline by remember { mutableStateOf(!isNetworkAvailable(context)) }
-    var isLoading by remember { mutableStateOf(!isOffline) }
-    var hasLoadedContent by remember { mutableStateOf(false) }
-    var hasMainFrameError by remember { mutableStateOf(false) }
-    var loadProgress by remember { mutableFloatStateOf(0f) }
-    var canGoBack by remember { mutableStateOf(false) }
-    var lastRequestedUrl by remember { mutableStateOf(APP_URL) }
-
-    val animatedProgress by animateFloatAsState(
-        targetValue = loadProgress.coerceIn(0.05f, 1f),
-        label = "loadProgress",
-    )
-
-    BackHandler(enabled = canGoBack) {
-        webView?.goBack()
+    LaunchedEffect(target) {
+        val t = target ?: return@LaunchedEffect
+        when {
+            t.startsWith("tx:") -> nav.navigate("tx/" + t.removePrefix("tx:"))
+            t == "plan" -> nav.go("plan?tab=0")
+            t == "budgets" -> nav.go("plan?tab=1")
+            t == "accounts" -> nav.go("accounts")
+        }
+        onTargetHandled()
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(backgroundColor),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    createConfiguredWebView(
-                        context = ctx,
-                        backgroundArgb = backgroundArgb,
-                        onProgressChanged = { progress ->
-                            loadProgress = progress / 100f
-                        },
-                        onPageStarted = { view, url ->
-                            canGoBack = view?.canGoBack() == true
-                            if (!url.isNullOrBlank() && url != "about:blank") {
-                                lastRequestedUrl = url
-                            }
-                            if (!hasMainFrameError) {
-                                isLoading = true
-                            }
-                        },
-                        onPageFinished = { view, url ->
-                            canGoBack = view?.canGoBack() == true
-                            if (!hasMainFrameError && url != "about:blank") {
-                                hasLoadedContent = true
-                                isLoading = false
-                            }
-                        },
-                        onVisitedHistoryUpdated = { view ->
-                            canGoBack = view?.canGoBack() == true
-                        },
-                        onMainFrameError = { failedUrl ->
-                            hasMainFrameError = true
-                            isOffline = true
-                            isLoading = false
-                            if (!failedUrl.isNullOrBlank() && failedUrl != "about:blank") {
-                                lastRequestedUrl = failedUrl
-                            }
-                        },
-                        onExternalLink = { uri ->
-                            openInExternalBrowser(ctx, uri)
-                        },
-                    ).also { created ->
-                        webView = created
-                        onWebViewCreated(created)
-                        if (isNetworkAvailable(ctx)) {
-                            created.loadUrl(APP_URL)
-                        } else {
-                            isOffline = true
-                            isLoading = false
-                        }
-                    }
-                },
-                update = { view ->
-                    view.setBackgroundColor(backgroundArgb)
-                },
-            )
-
-            if (isLoading && !isOffline) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(backgroundColor),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .align(Alignment.TopCenter),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent,
-                        gapSize = 0.dp,
-                        drawStopIndicator = {},
+    Scaffold(
+        bottomBar = {
+            if (showBar) NavigationBar {
+                TABS.forEach { tab ->
+                    NavigationBarItem(
+                        selected = base == tab.route,
+                        onClick = { nav.go(tab.route) },
+                        icon = { Icon(tab.icon, null) },
+                        label = { Text(tab.label) },
                     )
                 }
             }
-
-            if (isOffline) {
-                OfflineScreen(
-                    onRetry = {
-                        if (isNetworkAvailable(context)) {
-                            hasMainFrameError = false
-                            isOffline = false
-                            isLoading = true
-                            loadProgress = 0f
-                            val target = webView
-                            if (target != null && hasLoadedContent && !target.url.isNullOrBlank() && target.url != "about:blank") {
-                                target.reload()
-                            } else {
-                                target?.loadUrl(lastRequestedUrl)
-                            }
-                        } else {
-                            isOffline = true
-                            isLoading = false
-                        }
-                    },
+        },
+    ) { padding ->
+        NavHost(
+            nav, startDestination = "home", modifier = Modifier.padding(bottom = padding.calculateBottomPadding()),
+            enterTransition = { fadeIn() }, exitTransition = { fadeOut() },
+        ) {
+            composable("home") {
+                HomeScreen(
+                    onAdd = { nav.navigate("tx/new") },
+                    onOpenTx = { nav.navigate("tx/$it") },
+                    onHistory = { f -> nav.go("history?filter=$f") },
+                    onAccounts = { nav.go("accounts") },
+                    onPlan = { t -> nav.go("plan?tab=$t") },
+                    onSettings = { nav.navigate("settings") },
                 )
             }
+            composable("history?filter={filter}", arguments = listOf(navArgument("filter") { type = NavType.StringType; defaultValue = "" })) { e ->
+                HistoryScreen(e.arguments?.getString("filter").orEmpty(), onOpenTx = { nav.navigate("tx/$it") }, onAdd = { nav.navigate("tx/new") })
+            }
+            composable("accounts") { AccountsScreen(onOpen = { nav.navigate("account/$it") }) }
+            composable("plan?tab={tab}", arguments = listOf(navArgument("tab") { type = NavType.IntType; defaultValue = 0 })) { e ->
+                PlanScreen(e.arguments?.getInt("tab") ?: 0)
+            }
+            composable("tx/{id}") { e -> TxEditScreen(e.arguments?.getString("id") ?: "new", onDone = { nav.popBackStack() }) }
+            composable("account/{id}") { e ->
+                AccountDetailScreen(e.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() }, onOpenTx = { nav.navigate("tx/$it") })
+            }
+            composable("settings") {
+                SettingsScreen(
+                    onBack = { nav.popBackStack() }, onCaptures = { nav.navigate("captures") }, onGuide = { nav.navigate("guide") },
+                    onDynamicColor = onDynamicColor, onDisconnected = onDisconnected,
+                )
+            }
+            composable("captures") { CapturesScreen(onBack = { nav.popBackStack() }, onOpenTx = { nav.navigate("tx/$it") }) }
+            composable("guide") { GuideScreen(onBack = { nav.popBackStack() }) }
         }
     }
 }
 
-@Composable
-private fun OfflineScreen(
-    onRetry: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.CloudOff,
-                contentDescription = null,
-                modifier = Modifier.size(56.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "You're offline",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Check your connection and try again",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            Button(onClick = onRetry) {
-                Text(text = "Try again")
-            }
-        }
+/** Switches tab without stacking copies of the same screen. */
+private fun NavHostController.go(route: String) {
+    navigate(route) {
+        popUpTo(graph.startDestinationId) { saveState = false }
+        launchSingleTop = true
     }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-private fun createConfiguredWebView(
-    context: Context,
-    backgroundArgb: Int,
-    onProgressChanged: (Int) -> Unit,
-    onPageStarted: (WebView?, String?) -> Unit,
-    onPageFinished: (WebView?, String?) -> Unit,
-    onVisitedHistoryUpdated: (WebView?) -> Unit,
-    onMainFrameError: (String?) -> Unit,
-    onExternalLink: (Uri) -> Unit,
-): WebView {
-    return WebView(context).apply {
-        layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-        setBackgroundColor(backgroundArgb)
-
-        settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            @Suppress("DEPRECATION")
-            databaseEnabled = true
-            cacheMode = WebSettings.LOAD_DEFAULT
-            setSupportZoom(false)
-            builtInZoomControls = false
-            displayZoomControls = false
-            useWideViewPort = true
-            loadWithOverviewMode = true
-        }
-
-        val webView = this
-        CookieManager.getInstance().apply {
-            setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, true)
-        }
-
-        webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                onProgressChanged(newProgress)
-            }
-        }
-
-        webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?,
-            ): Boolean {
-                val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase() ?: return false
-                if (scheme in INTERNAL_SCHEMES) {
-                    return false
-                }
-                if (isAllowedInAppHost(uri)) {
-                    return false
-                }
-                onExternalLink(uri)
-                return true
-            }
-
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                onPageStarted(view, url)
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                onPageFinished(view, url)
-            }
-
-            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                onVisitedHistoryUpdated(view)
-            }
-
-            override fun onReceivedError(
-                view: WebView?,
-                request: WebResourceRequest?,
-                error: WebResourceError?,
-            ) {
-                if (request?.isForMainFrame == true) {
-                    onMainFrameError(request.url?.toString())
-                }
-            }
-
-            override fun onReceivedHttpError(
-                view: WebView?,
-                request: WebResourceRequest?,
-                errorResponse: WebResourceResponse?,
-            ) {
-                if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 500) {
-                    onMainFrameError(request.url?.toString())
-                }
-            }
-        }
-    }
-}
-
-private fun isAllowedInAppHost(uri: Uri): Boolean {
-    val scheme = uri.scheme?.lowercase() ?: return false
-    if (scheme != "https" && scheme != "http") return false
-    val host = uri.host?.lowercase() ?: return false
-    return host == "script.google.com" || host.endsWith(".googleusercontent.com")
-}
-
-private fun openInExternalBrowser(context: Context, uri: Uri) {
-    runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    }
-}
-
-private fun isNetworkAvailable(context: Context): Boolean {
-    val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
-    val network = connectivityManager.activeNetwork ?: return false
-    val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
-    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }
