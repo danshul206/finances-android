@@ -5,6 +5,7 @@ import `in`.anshul.finances.core.merchantKey
 import `in`.anshul.finances.data.Account
 import `in`.anshul.finances.data.Budget
 import `in`.anshul.finances.data.Checkpoint
+import `in`.anshul.finances.data.Reserve
 import `in`.anshul.finances.data.Todo
 import `in`.anshul.finances.data.Tx
 import `in`.anshul.finances.parse.Categories
@@ -99,7 +100,10 @@ data class SafeToSpend(
     /** "cash" when money in the accounts before payday is the limit, "budget" when the monthly budgets are. */
     val limitedBy: String,
     // Cash side
+    /** Free money: bank and cash balances minus what is kept aside. */
     val cash: Double,
+    /** Kept aside in those accounts, already left out of [cash]. */
+    val reserved: Double,
     val billsBeforePayday: Double,
     val bills: List<Todo>,
     val payday: LocalDate,
@@ -177,13 +181,17 @@ object Insights {
         salaryDay: Int = 5,
         today: LocalDate = Dates.today(),
         fixed: Set<String> = Categories.FIXED,
+        reserves: List<Reserve> = emptyList(),
     ): SafeToSpend {
         val payTypes = states.filter { it.account.type == "card" || it.account.type == "loan" }.map { it.account.id }.toSet()
         val payday = nextPayday(today, salaryDay)
         val daysToPayday = max(1, ChronoUnit.DAYS.between(today, payday).toInt())
-        val cash = states.filter { (it.account.type == "bank" || it.account.type == "cash") && !it.account.archived }.sumOf { it.balance }
+        val held = Reserves.held(states, reserves)
+        val reserved = held.sumOf { it.reserved }
+        val cash = held.sumOf { it.free }
+        val covered = Reserves.open(reserves).map { it.todoId }.filter { it.isNotBlank() }.toSet()
         val bills = todos.filter { t ->
-            !t.deleted && !t.done && t.amount != null && t.account in payTypes &&
+            !t.deleted && !t.done && t.amount != null && t.account in payTypes && t.id !in covered &&
                 runCatching { LocalDate.parse(t.due).isBefore(payday) }.getOrDefault(false)
         }.sortedBy { it.due }
         val billTotal = bills.sumOf { it.amount ?: 0.0 }
@@ -205,7 +213,7 @@ object Insights {
         return SafeToSpend(
             today = max(0.0, todayValue),
             limitedBy = if (!hasBudgets || cashPerDay <= budgetToday) "cash" else "budget",
-            cash = cash, billsBeforePayday = billTotal, bills = bills, payday = payday, daysToPayday = daysToPayday, cashPerDay = cashPerDay,
+            cash = cash, reserved = reserved, billsBeforePayday = billTotal, bills = bills, payday = payday, daysToPayday = daysToPayday, cashPerDay = cashPerDay,
             hasBudgets = hasBudgets, pool = pool, left = pool - before - onDay, daysLeft = daysLeft, budgetToday = budgetToday, spentToday = onDay,
         )
     }

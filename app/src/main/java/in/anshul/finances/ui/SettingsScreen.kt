@@ -63,6 +63,11 @@ fun SettingsScreen(onBack: () -> Unit, onCaptures: () -> Unit, onGuide: () -> Un
     var lock by remember { mutableStateOf(app.prefs.lockEnabled) }
     var notify by remember { mutableStateOf(app.prefs.notifyLogged) }
     var dynamic by remember { mutableStateOf(app.prefs.dynamicColor) }
+    var finger by remember { mutableStateOf(app.prefs.biometric) }
+    var hideWidgets by remember { mutableStateOf(app.prefs.widgetHide) }
+    val resume = rememberResumeTick()
+    val watching = remember(resume) { `in`.anshul.finances.capture.PayAppWatcher.enabled(ctx) }
+    val canFinger = remember(resume) { Biometric.available(ctx) }
     var confirmDisconnect by remember { mutableStateOf(false) }
     val start = settings.firstOrNull { it.id == "tracking_start" }?.value?.let { Dates.fromSheet(it) }
 
@@ -104,10 +109,44 @@ fun SettingsScreen(onBack: () -> Unit, onCaptures: () -> Unit, onGuide: () -> Un
                 }
             }
 
+            item {
+                Row2(
+                    AppIcons.Shield, "Reminder in payment apps: " + if (watching) "on" else "off",
+                    if (watching) "When you open GPay, PhonePe, Paytm, YONO, Slice or CRED while money is kept aside, you see which account to pay from."
+                    else "Turn on Finances: payment app reminder in Accessibility. It only learns which payment app opened, never what is on the screen. " +
+                        "If Android says it is restricted, open App info, tap the three dots, choose Allow restricted settings, then try again.",
+                ) {
+                    runCatching {
+                        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+            }
+
             item { SectionTitle("Security and look") }
             item {
-                SwitchRow(AppIcons.Lock, "Lock with PIN", "Asks for your PIN when you open the app after a minute away.", lock) {
+                SwitchRow(AppIcons.Lock, "Lock with PIN", "Asks for your PIN when you open the app after a minute away. Also hides the app in recent apps on Android 13 and later.", lock) {
                     lock = it; app.prefs.lockEnabled = it
+                    (ctx as? android.app.Activity)?.let { a -> if (android.os.Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(!it) }
+                }
+            }
+            if (lock && canFinger) item {
+                SwitchRow(AppIcons.Fingerprint, "Unlock with fingerprint", "Your PIN still works if the fingerprint is not read.", finger) { on ->
+                    val activity = ctx as? androidx.fragment.app.FragmentActivity
+                    if (!on || activity == null) {
+                        finger = false; app.prefs.biometric = false
+                    } else {
+                        Biometric.prompt(
+                            activity, "Turn on fingerprint unlock", "Touch the sensor to confirm",
+                            onSuccess = { finger = true; app.prefs.biometric = true },
+                            onFail = { msg -> Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show() },
+                        )
+                    }
+                }
+            }
+            item {
+                SwitchRow(AppIcons.Widget, "Hide amounts on widgets", "Widgets show dots instead of figures, so your home screen does not give them away.", hideWidgets) {
+                    hideWidgets = it; app.prefs.widgetHide = it
+                    scope.launch { `in`.anshul.finances.widget.Widget.refresh(ctx) }
                 }
             }
             item {
@@ -265,15 +304,25 @@ fun GuideScreen(onBack: () -> Unit) {
         "When a balance looks wrong" to "Open the account and tap Update balance. Enter what your bank or card app shows. The app adds a Correction for the difference, so the balance matches straight away and you can still see what changed. " +
             "Bank messages that include the balance do the same on their own.",
         "Bank statements" to "Money, Import statement takes the Excel or CSV statement from your bank, including password-protected SBI files. Payments already in the app are matched, not doubled, and the statement's closing balance is checked. PDF statements are not supported yet.",
-        "Safe to spend" to "Two limits, and the lower one is shown. Cash: what is in your bank accounts, minus card and loan payments due before payday, split over the days to payday. " +
+        "Money kept aside" to "Open an account in Money and tap Keep money aside to hold money for a bill, like an EMI. It still counts in the account's balance, but Home shows it separately and leaves it out of what is free to use. " +
+            "When you move money into an account a few days before a bill, the app offers to keep it aside for you. It ends on its own when the payment goes out, even if the amount taken is a little different.",
+        "Reminder in payment apps" to "With Finances: payment app reminder turned on in Accessibility, opening GPay, PhonePe, Paytm, BHIM, YONO, CRED or Slice while money is kept aside shows which account to pay from instead. " +
+            "It only learns which payment app opened. It never reads the screen.",
+        "Warnings before a payment" to "Set Paid from on a to-do. The evening before it is due, you get a warning if that account does not have enough, with how much to move and from where. " +
+            "If you spend from money kept aside, you are told straight away how short it now is.",
+        "Salary day" to "When salary arrives, you get the split: what to keep for the bills paid from that account before next payday and this month's budgets, and what can go to savings. Tap Keep bills aside to hold them in one go.",
+        "Safe to spend" to "Two limits, and the lower one is shown. Cash: free money in your bank accounts (money kept aside is left out), minus card and loan payments due before payday, split over the days to payday. " +
             "Budget: what is left of your everyday budgets this month, split over the days left. Tap the card on Home to see the working.",
+        "Charges" to "Home shows what bank fees and late charges have cost you this year. Tap it to see each one.",
+        "Fingerprint" to "With Lock with PIN on, turn on Unlock with fingerprint in Settings. Your PIN still works as the fallback. You can also hide the amounts on your widgets.",
         "Activity and breakdown" to "Activity lists every payment by month with filters for spending, money in, bills and borrows. Breakdown compares each category with your usual month and shows where you paid most. " +
             "Places to sort lists shops still in Other: pick a category once and every payment there is fixed.",
         "Weekly check" to "On Sundays you get a reminder to compare balances with your bank and card apps.",
         "To-dos tick themselves" to "When a payment matches an open to-do (same amount, the same account if the to-do names one, within a week of the due date), it is ticked off and you get a note. Monthly to-dos get their next copy.",
         "Debt payoff" to "Money, Debt-free by shows when each loan clears at the current pace. Move the What if slider or enter a one-time amount to see the new date and the interest saved.",
         "Subscriptions and goals" to "Payments that repeat each month are suggested in Plan, Subscriptions, and remind you the day before they renew. Goals show how much to put aside each month.",
-        "Widgets" to "Long-press the home screen, then Widgets, Finances. There are five: Safe to spend, Up next (the next four to-dos), Balances, Debt-free date, and a quick Add button.",
+        "Widgets" to "Long-press the home screen, then Widgets, Finances. There are five: Safe to spend, Up next (the next four to-dos), Balances (free money, with what is kept aside), Debt-free date, and a quick Add button.",
+        "Moves the app cannot place" to "If money moves to your own account and the message does not say which one, a notification asks. Tap the right account once and later moves from the same account go there too.",
         "Your sheet" to "Everything is copied to the Finances App Google Sheet within a minute when you are online. You can edit the sheet too; changes come back on the next sync.",
     )
     Scaffold(

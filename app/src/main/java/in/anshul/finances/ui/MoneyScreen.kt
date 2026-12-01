@@ -52,6 +52,7 @@ import `in`.anshul.finances.data.Account
 import `in`.anshul.finances.engine.AccountState
 import `in`.anshul.finances.engine.Balances
 import `in`.anshul.finances.engine.DebtPlanner
+import `in`.anshul.finances.engine.Reserves
 import `in`.anshul.finances.ui.icons.AppIcons
 import `in`.anshul.finances.ui.theme.LocalMoneyColors
 import kotlinx.coroutines.launch
@@ -66,7 +67,9 @@ fun MoneyScreen(onOpen: (String) -> Unit, onDebts: () -> Unit, onImport: () -> U
     val txs by app.txs.collectAsState(initial = emptyList())
     val cps by app.checkpoints.collectAsState(initial = emptyList())
     val loans by app.loans.collectAsState(initial = emptyList())
+    val reserves by app.reserves.collectAsState(initial = emptyList())
     val states = remember(accounts, txs, cps) { Balances.compute(accounts.filter { !it.archived }, txs, cps) }
+    val kept = remember(reserves) { Reserves.open(reserves).groupBy { it.account }.mapValues { e -> e.value.sumOf { it.amount } } }
     val have = states.values.filter { it.account.type == "bank" || it.account.type == "cash" }.sumOf { it.balance }
     val owe = states.values.filter { it.account.type == "card" || it.account.type == "loan" }.sumOf { it.owed }
     val plan = remember(states, loans) { DebtPlanner.simulate(planDebts(states.values, loans)) }
@@ -85,6 +88,8 @@ fun MoneyScreen(onOpen: (String) -> Unit, onDebts: () -> Unit, onImport: () -> U
                         Column(Modifier.padding(16.dp)) {
                             Text("You have", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                             AnimatedMoney(have, MaterialTheme.typography.titleLarge)
+                            val keptTotal = kept.values.sum()
+                            if (keptTotal >= 1) Text("${Money.format(keptTotal)} kept aside", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                         }
                     }
                     Spacer(Modifier.size(12.dp))
@@ -116,7 +121,7 @@ fun MoneyScreen(onOpen: (String) -> Unit, onDebts: () -> Unit, onImport: () -> U
             for (title in GROUPS.map { it.second }.distinct() + "Other") {
                 val list = grouped[title] ?: continue
                 item(key = "g$title") { SectionTitle(title) }
-                items(list, key = { it.account.id }) { s -> AccountRow(s, Modifier.animateItem()) { onOpen(s.account.id) } }
+                items(list, key = { it.account.id }) { s -> AccountRow(s, kept[s.account.id] ?: 0.0, Modifier.animateItem()) { onOpen(s.account.id) } }
             }
             item {
                 Text(
@@ -135,7 +140,7 @@ fun balanceText(s: AccountState): String = when (s.account.type) {
 }
 
 @Composable
-private fun AccountRow(s: AccountState, modifier: Modifier, onClick: () -> Unit) {
+private fun AccountRow(s: AccountState, kept: Double, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val a = s.account
     ListItem(
@@ -146,10 +151,12 @@ private fun AccountRow(s: AccountState, modifier: Modifier, onClick: () -> Unit)
         supportingContent = {
             Text(
                 when {
+                    kept >= 1 -> "${Money.format(kept)} kept aside · ${Money.format(s.balance - kept)} free"
                     a.type == "card" && s.available != null -> Money.format(s.available!!) + " available"
                     a.last4.isNotBlank() -> "·· ${a.last4}"
                     else -> ""
                 },
+                color = if (kept >= 1 && s.balance < kept) cs.error else cs.onSurfaceVariant,
             )
         },
         trailingContent = {
@@ -165,8 +172,12 @@ fun AccountDetailScreen(id: String, onBack: () -> Unit, onOpenTx: (String) -> Un
     val accounts by app.accounts.collectAsState(initial = emptyList())
     val txs by app.txs.collectAsState(initial = emptyList())
     val cps by app.checkpoints.collectAsState(initial = emptyList())
+    val reserves by app.reserves.collectAsState(initial = emptyList())
+    val todos by app.todos.collectAsState(initial = emptyList())
     val account = accounts.firstOrNull { it.id == id }
     val state = remember(accounts, txs, cps) { account?.let { Balances.state(it, txs, cps) } }
+    val held = remember(state, reserves) { state?.let { Reserves.held(listOf(it), reserves).firstOrNull() } }
+    var keepAside by remember { mutableStateOf(false) }
     val book = remember(state, txs) { state?.let { Balances.passbook(it, txs) } ?: emptyList() }
     val opening = remember(cps, id) { Balances.opening(id, cps) }
     var reconcile by remember { mutableStateOf(false) }
@@ -200,6 +211,13 @@ fun AccountDetailScreen(id: String, onBack: () -> Unit, onOpenTx: (String) -> Un
                             AnimatedBar((state.owed / limit).toFloat(), Modifier.padding(top = 6.dp), track = cs.onPrimaryContainer.copy(alpha = 0.12f), height = 8)
                             Text("${Money.format(state.available ?: 0.0)} available of ${Money.format(limit)}", style = MaterialTheme.typography.bodyMedium)
                         }
+                        if (held != null && held.items.isNotEmpty()) {
+                            Text(
+                                "${Money.format(held.reserved)} kept aside · ${Money.format(held.free)} free to use",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (held.short >= 1) cs.error else cs.onPrimaryContainer,
+                            )
+                        }
                         opening?.let {
                             Text(
                                 "Counted from ${Money.format(if (account.type == "card" || account.type == "loan") -it.balance else it.balance, paise = true)} on ${Dates.short(Dates.date(it.datetime))} ${Dates.date(it.datetime).year}",
@@ -216,6 +234,42 @@ fun AccountDetailScreen(id: String, onBack: () -> Unit, onOpenTx: (String) -> Un
                     }
                 }
             }
+            if (held != null) {
+                item(key = "keptTitle") {
+                    SectionTitle("Kept aside") { TextButton(onClick = { keepAside = true }) { Text("Keep money aside") } }
+                }
+                if (held.items.isEmpty()) item(key = "keptNone") {
+                    Text(
+                        "Nothing kept aside. Keep money here for a bill, like an EMI, so it is not spent by mistake.",
+                        style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
+                items(held.items, key = { "r" + it.id }) { r ->
+                    ListItem(
+                        modifier = Modifier.animateItem(),
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { IconBadge(AppIcons.Shield, cs.tertiaryContainer, cs.onTertiaryContainer) },
+                        headlineContent = { Text(r.purpose.ifBlank { "Money kept aside" }) },
+                        supportingContent = {
+                            Text(
+                                listOfNotNull(
+                                    Money.format(r.amount),
+                                    runCatching { java.time.LocalDate.parse(r.due) }.getOrNull()?.let { "needed by " + Dates.short(it) },
+                                    if (r.todoId.isNotBlank() || r.target.isNotBlank()) "ends when it is paid" else null,
+                                ).joinToString(" · "),
+                            )
+                        },
+                        trailingContent = { TextButton(onClick = { scope.launch { app.repo.releaseReserve(r) } }) { Text("Release") } },
+                    )
+                }
+                if (held.short >= 1) item(key = "keptShort") {
+                    Text(
+                        "${account.name} is ${Money.format(held.short)} short for this. Move money in before it is due.",
+                        style = MaterialTheme.typography.bodyMedium, color = cs.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
+            }
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp)) {
                     Text("History", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
@@ -225,6 +279,16 @@ fun AccountDetailScreen(id: String, onBack: () -> Unit, onOpenTx: (String) -> Un
             if (book.isEmpty()) item { EmptyState(AppIcons.History, "No payments yet", "Payments for this account show up here.") }
             items(book, key = { it.first.id }) { (tx, after) ->
                 TxRow(tx, accounts, Modifier.animateItem(), accountId = account.id, balanceAfter = after) { onOpenTx(tx.id) }
+            }
+        }
+    }
+
+    if (keepAside && account != null && held != null) {
+        ReserveSheet(account, held.free, todos, accounts, onDismiss = { keepAside = false }) { r ->
+            keepAside = false
+            scope.launch {
+                app.repo.saveReserve(r)
+                snack.showSnackbar("${Money.format(r.amount)} kept aside for ${r.purpose}.")
             }
         }
     }

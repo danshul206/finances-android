@@ -25,6 +25,16 @@ class Prefs(context: Context) {
         get() = p.getBoolean("lock", true)
         set(v) = p.edit().putBoolean("lock", v).apply()
 
+    /** Unlock with fingerprint as well as the PIN. */
+    var biometric: Boolean
+        get() = p.getBoolean("biometric", false)
+        set(v) = p.edit().putBoolean("biometric", v).apply()
+
+    /** Show dots instead of amounts on home-screen widgets. */
+    var widgetHide: Boolean
+        get() = p.getBoolean("widget_hide", false)
+        set(v) = p.edit().putBoolean("widget_hide", v).apply()
+
     var notifyLogged: Boolean
         get() = p.getBoolean("notify_logged", true)
         set(v) = p.edit().putBoolean("notify_logged", v).apply()

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only told which of these payment apps came to the front. Never reads the screen. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/pay_watch_description"
+    android:notificationTimeout="500"
+    android:packageNames="com.google.android.apps.nbu.paisa.user,com.phonepe.app,net.one97.paytm,in.org.npci.upiapp,com.sbi.lotusintouch,com.sbi.SBIFreedomPlus,com.dreamplug.androidapp,indwin.c3.shareapp,com.myairtelapp,com.msf.kbank.mobile,com.mobikwik_new,com.naviapp" />

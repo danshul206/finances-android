@@ -11,18 +11,19 @@ var TABLES = {
   Accounts: ['id', 'name', 'type', 'last4', 'credit_limit', 'sort', 'archived', 'updated_at'],
   Transactions: ['id', 'datetime', 'amount', 'from_account', 'to_account', 'kind', 'merchant', 'category', 'note', 'source', 'ref', 'updated_at'],
   Checkpoints: ['id', 'account', 'datetime', 'balance', 'source', 'note', 'updated_at'],
-  Todos: ['id', 'due', 'title', 'amount', 'account', 'note', 'repeat', 'done', 'updated_at'],
+  Todos: ['id', 'due', 'title', 'amount', 'account', 'note', 'repeat', 'done', 'updated_at', 'pay_from'],
   Budgets: ['id', 'category', 'monthly_limit', 'updated_at'],
   Rules: ['id', 'match', 'category', 'kind', 'updated_at'],
   Settings: ['id', 'value', 'updated_at'],
   Loans: ['id', 'rate', 'emi', 'emi_day', 'schedule', 'balance_is', 'note', 'updated_at'],
   Goals: ['id', 'name', 'target', 'saved', 'target_date', 'note', 'done', 'updated_at'],
-  Subscriptions: ['id', 'name', 'match', 'amount', 'cycle', 'next_due', 'account', 'active', 'updated_at']
+  Subscriptions: ['id', 'name', 'match', 'amount', 'cycle', 'next_due', 'account', 'active', 'updated_at'],
+  Reserves: ['id', 'account', 'amount', 'purpose', 'target', 'todo_id', 'due', 'done', 'updated_at']
 };
 
 // Columns that must stay text, so "0465" or a 12-digit reference is not turned into a number.
 var TEXT_COLS = ['id', 'name', 'type', 'last4', 'from_account', 'to_account', 'account', 'kind', 'merchant', 'category',
-  'note', 'source', 'ref', 'title', 'repeat', 'match', 'value', 'schedule', 'balance_is', 'cycle'];
+  'note', 'source', 'ref', 'title', 'repeat', 'match', 'value', 'schedule', 'balance_is', 'cycle', 'pay_from', 'purpose', 'target', 'todo_id'];
 var DATETIME_COLS = { datetime: 'yyyy-MM-dd HH:mm:ss', due: 'yyyy-MM-dd', target_date: 'yyyy-MM-dd', next_due: 'yyyy-MM-dd' };
 var MAX_TRIES = 5;
 

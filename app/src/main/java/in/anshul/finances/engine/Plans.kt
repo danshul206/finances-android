@@ -102,6 +102,16 @@ object DebtPlanner {
      * Month by month: interest is added, the usual payments are made, then [extraMonthly]
      * (plus [lumpSum] in the first month) goes to [target], or to the highest-rate debt when [target] is null.
      */
+    /** Planner input for [today]: a loan whose EMI day has passed is treated as paid for this month. */
+    fun forToday(states: Collection<AccountState>, loans: List<Loan>, today: LocalDate): List<Debt> {
+        val month = YearMonth.from(today)
+        return debts(states, loans, month).map { d ->
+            val loan = loans.firstOrNull { it.id == d.id }
+            val paid = loan != null && today.dayOfMonth > loan.emiDay
+            if (!paid) d else d.copy(payments = { m -> if (m == 0) 0.0 else d.payments(m) })
+        }
+    }
+
     fun simulate(debts: List<Debt>, extraMonthly: Double = 0.0, lumpSum: Double = 0.0, target: String? = null): Plan {
         val p = debts.associate { it.id to it.principal }.toMutableMap()
         val interest = debts.associate { it.id to 0.0 }.toMutableMap()

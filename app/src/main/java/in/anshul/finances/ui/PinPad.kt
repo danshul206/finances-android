@@ -87,7 +87,26 @@ fun PinPad(title: String, subtitle: String, error: String = "", length: Int = 4,
 @Composable
 fun LockScreen(prefs: Prefs, onUnlock: () -> Unit) {
     var error by remember { mutableStateOf("") }
-    PinPad("Finances is locked", "Enter your PIN", error) { pin ->
-        if (prefs.checkPin(pin)) { onUnlock(); true } else { error = "Wrong PIN"; false }
+    val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val finger = prefs.biometric && activity != null && Biometric.available(activity)
+    val ask = {
+        if (activity != null) Biometric.prompt(activity, "Unlock Finances", "Touch the fingerprint sensor", onSuccess = onUnlock, onFail = { error = it })
+    }
+    // Ask for the fingerprint straight away; the PIN pad stays underneath as the fallback.
+    androidx.compose.runtime.LaunchedEffect(finger) { if (finger) ask() }
+    Box(Modifier.fillMaxSize()) {
+        PinPad("Finances is locked", if (finger) "Use your fingerprint or enter your PIN" else "Enter your PIN", error) { pin ->
+            if (prefs.checkPin(pin)) { onUnlock(); true } else { error = "Wrong PIN"; false }
+        }
+        if (finger) {
+            androidx.compose.material3.TextButton(
+                onClick = { ask() },
+                modifier = Modifier.align(Alignment.BottomCenter).systemBarsPadding().padding(bottom = 12.dp),
+            ) {
+                Icon(AppIcons.Fingerprint, null, Modifier.size(20.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Use fingerprint")
+            }
+        }
     }
 }

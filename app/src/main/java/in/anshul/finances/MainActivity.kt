@@ -1,9 +1,10 @@
 package `in`.anshul.finances
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -66,7 +67,8 @@ import `in`.anshul.finances.ui.icons.AppIcons
 import `in`.anshul.finances.ui.theme.FinancesTheme
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+// A FragmentActivity so the fingerprint prompt can attach to it.
+class MainActivity : FragmentActivity() {
     private val target = mutableStateOf<String?>(null)
     private val locked = mutableStateOf(false)
     private var stoppedAt = 0L
@@ -77,6 +79,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         prefs = Prefs(this)
         locked.value = prefs.setupDone && prefs.lockEnabled && prefs.hasPin
+        // With the lock on, the recent-apps preview is blank so balances are not shown there.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!(prefs.lockEnabled && prefs.hasPin))
         target.value = intent?.getStringExtra(Notifier.EXTRA_OPEN)
         val data = AppData(applicationContext)
         setContent {
@@ -149,6 +153,7 @@ private fun Main(target: String?, onTargetHandled: () -> Unit, onDynamicColor: (
         val t = target ?: return@LaunchedEffect
         when {
             t.startsWith("tx:") -> nav.navigate("tx/" + t.removePrefix("tx:"))
+            t.startsWith("account:") -> nav.navigate("account/" + t.removePrefix("account:"))
             t == "plan" -> nav.go("plan?tab=0")
             t == "budgets" -> nav.go("plan?tab=1")
             t == "accounts" -> nav.go("money")
@@ -196,6 +201,7 @@ private fun Main(target: String?, onTargetHandled: () -> Unit, onDynamicColor: (
                     onOpenTx = { nav.navigate("tx/$it") },
                     onActivity = { f -> nav.go("activity?filter=$f") },
                     onMoney = { nav.go("money") },
+                    onAccount = { nav.navigate("account/$it") },
                     onPlan = { t -> nav.go("plan?tab=$t") },
                     onSettings = { nav.navigate("settings") },
                 )

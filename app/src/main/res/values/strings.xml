@@ -13,4 +13,6 @@
     <string name="widget_name_balances">Your money</string>
     <string name="widget_name_debt">Debt-free</string>
     <string name="widget_name_add">Quick add</string>
+    <string name="pay_watch_label">Finances: payment app reminder</string>
+    <string name="pay_watch_description">When you open GPay, PhonePe, Paytm, BHIM, YONO, CRED, Slice, Airtel Thanks, Kotak, MobiKwik or Navi while money is kept aside for a bill, Finances shows which account to pay from. It only learns which of these apps opened. It never reads your screen or what you type.</string>
 </resources>

@@ -12,6 +12,7 @@ import `in`.anshul.finances.data.Checkpoint
 import `in`.anshul.finances.data.FinDao
 import `in`.anshul.finances.data.Prefs
 import `in`.anshul.finances.data.Rule
+import `in`.anshul.finances.data.Todo
 import `in`.anshul.finances.data.Tx
 import `in`.anshul.finances.notify.Notifier
 import `in`.anshul.finances.parse.Categories
@@ -149,14 +150,23 @@ object Ingest {
                 )
                 dao.upsertTx(listOf(merged))
                 checkpoint(dao, account, e, maxOf(other.datetime, t))
-                autoTick(ctx, dao, merged, notify = live)
+                val ticked = autoTick(ctx, dao, merged, notify = live)
+                guard(ctx, dao, accounts, merged, ticked, live)
                 return Outcome("merged", "Matched as ${merged.merchant}", merged.id)
             }
         }
 
         // 3. A new transaction.
-        val from = if (e.dir == Dir.OUT) acc else e.counterAccountId.orEmpty()
-        val to = if (e.dir == Dir.IN) acc else e.counterAccountId.orEmpty()
+        var from = if (e.dir == Dir.OUT) acc else e.counterAccountId.orEmpty()
+        var to = if (e.dir == Dir.IN) acc else e.counterAccountId.orEmpty()
+        // A move to or from your own account that the message does not name: use where the last one went, if you told the app.
+        var learnedSide = false
+        if ((e.kind in PAIR_KINDS || e.selfTransfer) && e.counterAccountId == null) {
+            val s = dao.settings().associate { it.id to it.value }
+            val known = { id: String? -> id?.takeIf { x -> x != acc && accounts.any { it.id == x && !it.archived } } }
+            if (e.dir == Dir.OUT) known(s["transfer_to_$acc"])?.let { to = it; learnedSide = true }
+            else known(s["transfer_from_$acc"])?.let { from = it; learnedSide = true }
+        }
         val rules = dao.rules()
         val category = when (e.kind) {
             "expense" -> learned(rules, e.counterparty, "expense") ?: e.category ?: Categories.guess(e.counterparty) ?: "Other"
@@ -176,12 +186,19 @@ object Ingest {
             merchant = merchant, category = category, source = source, ref = e.ref,
             updatedAt = now(), dirty = true,
             needsReview = e.needsReview || (e.kind == "expense" && category == "Other"),
-            guessed = e.counterGuessed || (e.kind in PAIR_KINDS && (from.isEmpty() || to.isEmpty())),
+            // A side taken from the last answer stays replaceable by a later message from the other bank.
+            guessed = e.counterGuessed || learnedSide || (e.kind in PAIR_KINDS && (from.isEmpty() || to.isEmpty())),
         )
         dao.upsertTx(listOf(tx))
         checkpoint(dao, account, e, t)
         val ticked = autoTick(ctx, dao, tx, notify = false)
-        if (live) afterInsert(ctx, dao, accounts, tx, ticked)
+        if (live) afterInsert(ctx, dao, accounts, tx, ticked.map { it.title })
+        guard(ctx, dao, accounts, tx, ticked, live)
+        if (live && tx.kind in PAIR_KINDS && (tx.fromAccount.isBlank() || tx.toAccount.isBlank())) {
+            val known = if (tx.fromAccount.isBlank()) tx.toAccount else tx.fromAccount
+            val choices = accounts.filter { !it.archived && it.id != known && (it.type == "bank" || it.type == "cash") }
+            Notifier.askSide(ctx, tx, accounts, choices, missingTo = tx.toAccount.isBlank())
+        }
         return Outcome("logged", "${kindLabel(tx.kind)} ${Money.format(tx.amount)}", tx.id)
     }
 
@@ -253,27 +270,74 @@ object Ingest {
 
     /**
      * Ticks the to-do this payment settles and moves a matching subscription to its next date.
-     * Returns the titles of what was ticked, for the notification.
+     * Returns what was ticked, for the notification and for ending money kept aside for it.
      */
-    suspend fun autoTick(ctx: Context, dao: FinDao, tx: Tx, notify: Boolean): List<String> {
-        val done = mutableListOf<String>()
+    suspend fun autoTick(ctx: Context, dao: FinDao, tx: Tx, notify: Boolean): List<Todo> {
+        val done = mutableListOf<Todo>()
         val stamp = now()
         AutoTick.todoFor(tx, dao.todos())?.let { t ->
-            val rows = mutableListOf(t.copy(done = true, updatedAt = stamp, dirty = true))
-            if (t.repeat == "monthly") {
-                val next = runCatching { java.time.LocalDate.parse(t.due).plusMonths(1).toString() }.getOrNull()
-                if (next != null && dao.todos().none { it.title == t.title && it.due == next }) {
-                    rows += t.copy(id = newId(), due = next, done = false, updatedAt = stamp, dirty = true)
-                }
-            }
-            dao.upsertTodos(rows)
-            done += t.title
+            tick(dao, listOf(t), stamp)
+            done += t
         }
         AutoTick.subFor(tx, dao.subs())?.let { s ->
             dao.upsertSubs(listOf(s.copy(nextDue = AutoTick.nextDue(s, Dates.date(tx.datetime)), updatedAt = stamp, dirty = true)))
         }
-        if (notify && done.isNotEmpty()) Notifier.ticked(ctx, done)
+        if (notify && done.isNotEmpty()) Notifier.ticked(ctx, done.map { it.title })
         return done
+    }
+
+    /** Marks to-dos done and adds next month's copy of the monthly ones. */
+    private suspend fun tick(dao: FinDao, todos: List<Todo>, stamp: Long) {
+        val all = dao.todos()
+        val rows = mutableListOf<Todo>()
+        for (t in todos) {
+            rows += t.copy(done = true, updatedAt = stamp, dirty = true)
+            if (t.repeat == "monthly") {
+                val next = runCatching { java.time.LocalDate.parse(t.due).plusMonths(1).toString() }.getOrNull()
+                if (next != null && all.none { it.title == t.title && it.due == next } && rows.none { it.title == t.title && it.due == next }) {
+                    rows += t.copy(id = newId(), due = next, done = false, updatedAt = stamp, dirty = true)
+                }
+            }
+        }
+        if (rows.isNotEmpty()) dao.upsertTodos(rows)
+    }
+
+    /**
+     * Keeps money set aside honest after a payment:
+     * ends what the payment settled (and ticks its to-do even when the amount differed),
+     * warns when everyday spending ate into it, offers to keep moved money aside for a bill,
+     * and on salary day suggests how to split it.
+     */
+    suspend fun guard(ctx: Context, dao: FinDao, accounts: List<Account>, tx: Tx, ticked: List<Todo>, live: Boolean) {
+        val stamp = now()
+        val settled = Reserves.settledBy(tx, dao.reserves(), ticked.map { it.id }.toSet())
+        if (settled.isNotEmpty()) {
+            dao.upsertReserves(settled.map { it.copy(done = true, updatedAt = stamp, dirty = true) })
+            val tickedIds = ticked.map { it.id }.toSet()
+            val open = dao.todos().filter { t -> !t.done && t.id !in tickedIds && settled.any { it.todoId == t.id } }
+            if (open.isNotEmpty()) tick(dao, open, stamp)
+            if (live) Notifier.released(ctx, settled, accounts)
+        }
+        if (!live) return
+        val rs = dao.reserves()
+        val txs = dao.txs()
+        val states = Balances.compute(accounts.filter { !it.archived }, txs, dao.checkpoints()).values
+        val held = Reserves.held(states, rs)
+        Reserves.brokeInto(tx, held)?.let { h -> Notifier.overspent(ctx, tx, h, Reserves.bestToUse(held, h.account.id)) }
+        Reserves.idea(tx, dao.todos(), accounts, rs)?.let { Notifier.reserveIdea(ctx, tx, it, accounts) }
+        if (tx.kind == "income" && tx.category == "Salary") paydayPlan(dao, tx)?.let { Notifier.payday(ctx, tx, it) }
+    }
+
+    /** The salary split for a salary payment, worked out now. */
+    suspend fun paydayPlan(dao: FinDao, salary: Tx): PaydayPlan? {
+        val accounts = dao.accounts()
+        val s = dao.settings().associate { it.id to it.value }
+        val salaryDay = s["salary_day"]?.toIntOrNull() ?: 5
+        val today = Dates.date(salary.datetime)
+        val next = Insights.nextPayday(today.plusDays(1), salaryDay)
+        val states = Balances.compute(accounts.filter { !it.archived }, dao.txs(), dao.checkpoints()).values
+        val save = s["save_accounts"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        return Reserves.payday(salary, dao.todos(), states, dao.reserves(), dao.budgets(), save, today, next)
     }
 
     private suspend fun afterInsert(ctx: Context, dao: FinDao, accounts: List<Account>, tx: Tx, ticked: List<String> = emptyList()) {
@@ -282,7 +346,12 @@ object Ingest {
         val ym = YearMonth.from(Dates.date(tx.datetime))
         if (tx.kind == "borrow") {
             val m = Insights.month(all, ym)
-            Notifier.borrowNudge(ctx, tx, m.borrowCount, m.borrowed)
+            val live = accounts.filter { !it.archived }
+            val cps = dao.checkpoints()
+            val (before, after) = runCatching {
+                Reserves.borrowCost(Balances.compute(live, all.filter { it.id != tx.id }, cps).values, Balances.compute(live, all, cps).values, dao.loans(), Dates.today())
+            }.getOrDefault(null to null)
+            Notifier.borrowNudge(ctx, tx, m.borrowCount, m.borrowed, before, after)
             if (ticked.isNotEmpty()) Notifier.ticked(ctx, ticked)
             return
         }

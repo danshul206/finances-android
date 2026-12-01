@@ -190,6 +190,7 @@ private fun TodoSheet(initial: Todo, onDismiss: () -> Unit) {
     var amount by remember { mutableStateOf(initial.amount?.let { if (it == Math.floor(it)) it.toLong().toString() else it.toString() } ?: "") }
     var due by remember { mutableStateOf(runCatching { LocalDate.parse(initial.due) }.getOrDefault(Dates.today())) }
     var account by remember { mutableStateOf(initial.account) }
+    var payFrom by remember { mutableStateOf(initial.payFrom) }
     var monthly by remember { mutableStateOf(initial.repeat == "monthly") }
     var pick by remember { mutableStateOf(false) }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -212,6 +213,17 @@ private fun TodoSheet(initial: Todo, onDismiss: () -> Unit) {
                 listOf<`in`.anshul.finances.data.Account?>(null) + accounts.filter { !it.archived },
                 { it?.name ?: "None" }, { a -> a?.let { AppIcons.account(it.type) } ?: AppIcons.Close }, { account = it?.id.orEmpty() },
             )
+            PickerField(
+                "Paid from (optional)", accounts.firstOrNull { it.id == payFrom }?.name.orEmpty(),
+                listOf<`in`.anshul.finances.data.Account?>(null) + accounts.filter { !it.archived && (it.type == "bank" || it.type == "cash") },
+                { it?.name ?: "Not set" }, { a -> a?.let { AppIcons.account(it.type) } ?: AppIcons.Close }, { payFrom = it?.id.orEmpty() },
+            )
+            if (payFrom.isNotBlank()) {
+                Text(
+                    "The evening before, you get a warning if this account cannot cover it.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Repeat every month", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Switch(checked = monthly, onCheckedChange = { monthly = it })
@@ -221,7 +233,7 @@ private fun TodoSheet(initial: Todo, onDismiss: () -> Unit) {
                     if (title.isBlank()) return@Button
                     val t = initial.copy(
                         id = initial.id.ifEmpty { newId() }, title = title.trim(), amount = Money.parse(amount),
-                        due = due.toString(), account = account, repeat = if (monthly) "monthly" else "none",
+                        due = due.toString(), account = account, payFrom = payFrom, repeat = if (monthly) "monthly" else "none",
                     )
                     scope.launch { app.repo.saveTodo(t); onDismiss() }
                 },

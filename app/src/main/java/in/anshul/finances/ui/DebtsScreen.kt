@@ -73,15 +73,8 @@ import java.time.YearMonth
 import kotlin.math.roundToInt
 
 /** Builds planner input for today: a loan whose EMI day has passed is treated as paid for this month. */
-fun planDebts(states: Collection<`in`.anshul.finances.engine.AccountState>, loans: List<Loan>): List<Debt> {
-    val today = Dates.today()
-    val month = YearMonth.from(today)
-    return DebtPlanner.debts(states, loans, month).map { d ->
-        val loan = loans.firstOrNull { it.id == d.id }
-        val paid = loan != null && today.dayOfMonth > loan.emiDay
-        if (!paid) d else d.copy(payments = { m -> if (m == 0) 0.0 else d.payments(m) })
-    }
-}
+fun planDebts(states: Collection<`in`.anshul.finances.engine.AccountState>, loans: List<Loan>): List<Debt> =
+    DebtPlanner.forToday(states, loans, Dates.today())
 
 fun freeBy(plan: Plan): String = plan.months?.let { Dates.month(YearMonth.from(Dates.today()).plusMonths((it - 1).toLong())) } ?: "not within 20 years"
 

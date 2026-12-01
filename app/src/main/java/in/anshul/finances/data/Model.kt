@@ -77,6 +77,8 @@ data class Todo(
     val updatedAt: Long = 0,
     val dirty: Boolean = false,
     val deleted: Boolean = false,
+    /** The account the money for this to-do comes from, when it is a payment. */
+    val payFrom: String = "",
 )
 
 @Entity(tableName = "budgets")
@@ -179,6 +181,29 @@ data class Sub(
     val account: String = "",
     /** false marks a suggestion you said is not a subscription, or one you cancelled. */
     val active: Boolean = true,
+    val updatedAt: Long = 0,
+    val dirty: Boolean = false,
+    val deleted: Boolean = false,
+)
+
+/**
+ * Money kept aside inside an account for one purpose, such as an EMI. It still counts in the account's
+ * balance, but not in what is free to spend. It ends when the payment it was kept for goes out.
+ */
+@Entity(tableName = "reserves")
+data class Reserve(
+    @PrimaryKey val id: String,
+    /** Where the money sits. */
+    val account: String,
+    val amount: Double,
+    val purpose: String = "",
+    /** The loan or card account the money will be paid to, if any. A payment to it ends the reserve. */
+    val target: String = "",
+    /** The to-do the money is for, if any. Ticking it ends the reserve. */
+    val todoId: String = "",
+    /** yyyy-MM-dd, when the money is needed. */
+    val due: String = "",
+    val done: Boolean = false,
     val updatedAt: Long = 0,
     val dirty: Boolean = false,
     val deleted: Boolean = false,

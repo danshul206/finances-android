@@ -13,7 +13,9 @@ import `in`.anshul.finances.R
 import `in`.anshul.finances.core.Dates
 import `in`.anshul.finances.core.Money
 import `in`.anshul.finances.data.AppDb
+import `in`.anshul.finances.data.Prefs
 import `in`.anshul.finances.engine.Balances
+import `in`.anshul.finances.engine.Reserves
 import `in`.anshul.finances.engine.DebtPlanner
 import `in`.anshul.finances.engine.Insights
 import `in`.anshul.finances.notify.Notifier
@@ -43,17 +45,23 @@ object Widget {
         val cps = dao.checkpoints()
         val todos = dao.todos()
         val states = Balances.compute(accounts, txs, cps)
+        val reserves = dao.reserves()
+        val held = Reserves.held(states.values, reserves)
         val today = Dates.today()
+        // With "Hide amounts on widgets" on, figures show as dots so the home screen does not give them away.
+        val hide = Prefs(ctx).widgetHide
+        val money = { v: Double -> if (hide) "₹ ••••" else Money.format(v) }
+        val short = { v: Double -> if (hide) "••••" else Money.short(v) }
         val salaryDay = dao.settings().firstOrNull { it.id == "salary_day" }?.value?.toIntOrNull() ?: 5
 
         if (safeIds.isNotEmpty()) {
-            val safe = Insights.safeToSpend(dao.budgets(), txs, states.values, todos, salaryDay, today)
+            val safe = Insights.safeToSpend(dao.budgets(), txs, states.values, todos, salaryDay, today, reserves = reserves)
             val v = RemoteViews(ctx.packageName, R.layout.widget)
-            v.setTextViewText(R.id.w_amount, Money.format(safe.today))
+            v.setTextViewText(R.id.w_amount, money(safe.today))
             v.setTextViewText(
                 R.id.w_sub,
-                if (safe.limitedBy == "cash") "${Money.format(max(0.0, safe.cash - safe.billsBeforePayday))} until salary on ${Dates.short(safe.payday)}"
-                else "${Money.format(max(0.0, safe.left))} left this month",
+                if (safe.limitedBy == "cash") "${money(max(0.0, safe.cash - safe.billsBeforePayday))} until salary on ${Dates.short(safe.payday)}"
+                else "${money(max(0.0, safe.left))} left this month",
             )
             // Cash mode: how far through the pay cycle. Budget mode: how much of the budget is used.
             val used = if (safe.limitedBy == "cash") ((1 - safe.daysToPayday / 30.0) * 100).toInt().coerceIn(0, 100)
@@ -79,7 +87,7 @@ object Widget {
                 if (t != null) {
                     v.setTextViewText(title, t.title)
                     v.setTextViewText(rest.first, runCatching { Dates.dueLabel(LocalDate.parse(t.due), today) }.getOrDefault(t.due))
-                    v.setTextViewText(rest.second, t.amount?.let { Money.format(it) } ?: "")
+                    v.setTextViewText(rest.second, t.amount?.let { money(it) } ?: "")
                 }
             }
             v.setViewVisibility(R.id.u_empty, if (list.isEmpty()) View.VISIBLE else View.GONE)
@@ -90,13 +98,14 @@ object Widget {
 
         if (moneyIds.isNotEmpty()) {
             val v = RemoteViews(ctx.packageName, R.layout.widget_balances)
-            val banks = states.values.filter { it.account.type == "bank" || it.account.type == "cash" }
-                .filter { it.balance != 0.0 || it.account.type == "bank" }.take(3)
-            val lines = banks.map { it.account.name to Money.format(it.balance) } +
-                listOf(
-                    "Card bills" to Money.format(states.values.filter { it.account.type == "card" }.sumOf { it.owed }),
-                    "Loans left" to Money.format(states.values.filter { it.account.type == "loan" }.sumOf { it.owed }),
-                )
+            // Free money per account; money kept aside for a bill is named beside it so it is not spent by mistake.
+            val banks = held.filter { it.balance != 0.0 || it.account.type == "bank" || it.items.isNotEmpty() }.take(3)
+            val lines = banks.map { h ->
+                (if (h.items.isEmpty()) h.account.name else "${h.account.name} · ${short(h.reserved)} kept") to (money(h.free) + if (h.items.isNotEmpty()) " free" else "")
+            } + listOf(
+                "Card bills" to money(states.values.filter { it.account.type == "card" }.sumOf { it.owed }),
+                "Loans left" to money(states.values.filter { it.account.type == "loan" }.sumOf { it.owed }),
+            )
             val ids = listOf(
                 Triple(R.id.b_row1, R.id.b_n1, R.id.b_v1), Triple(R.id.b_row2, R.id.b_n2, R.id.b_v2), Triple(R.id.b_row3, R.id.b_n3, R.id.b_v3),
                 Triple(R.id.b_row4, R.id.b_n4, R.id.b_v4), Triple(R.id.b_row5, R.id.b_n5, R.id.b_v5),
@@ -117,11 +126,11 @@ object Widget {
             val plan = DebtPlanner.simulate(debts)
             val month = plan.months?.let { Dates.monthShort(YearMonth.from(today).plusMonths((it - 1).toLong())) } ?: "Later"
             v.setTextViewText(R.id.d_month, if (owed < 1) "Done" else month)
-            v.setTextViewText(R.id.d_sub, if (owed < 1) "Nothing owed" else "${Money.short(owed)} to go" + (plan.months?.let { " · $it months" } ?: ""))
+            v.setTextViewText(R.id.d_sub, if (owed < 1) "Nothing owed" else "${short(owed)} to go" + (plan.months?.let { " · $it months" } ?: ""))
             val opening = debts.sumOf { d -> -(Balances.opening(d.id, cps)?.balance ?: -d.owed) }
             val paid = max(0.0, opening - owed)
             v.setProgressBar(R.id.d_progress, 100, if (opening > 0) (paid / opening * 100).toInt().coerceIn(0, 100) else 0, false)
-            v.setTextViewText(R.id.d_paid, if (paid > 0) "${Money.short(paid)} paid off since tracking started" else "Paying the EMIs on time moves this closer")
+            v.setTextViewText(R.id.d_paid, if (paid > 0) "${short(paid)} paid off since tracking started" else "Paying the EMIs on time moves this closer")
             v.setOnClickPendingIntent(R.id.widget_debt_root, open(ctx, "debts", 25))
             mgr.updateAppWidget(debtIds, v)
         }

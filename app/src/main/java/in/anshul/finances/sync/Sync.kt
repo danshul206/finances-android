@@ -12,6 +12,7 @@ import `in`.anshul.finances.data.FinDao
 import `in`.anshul.finances.data.Goal
 import `in`.anshul.finances.data.Loan
 import `in`.anshul.finances.data.Prefs
+import `in`.anshul.finances.data.Reserve
 import `in`.anshul.finances.data.Rule
 import `in`.anshul.finances.data.Setting
 import `in`.anshul.finances.data.Sub
@@ -103,8 +104,8 @@ object Sync {
     private suspend fun push(dao: FinDao, prefs: Prefs): Int {
         val accounts = dao.dirtyAccounts(); val txs = dao.dirtyTx(); val cps = dao.dirtyCheckpoints()
         val todos = dao.dirtyTodos(); val budgets = dao.dirtyBudgets(); val rules = dao.dirtyRules(); val settings = dao.dirtySettings()
-        val loans = dao.dirtyLoans(); val goals = dao.dirtyGoals(); val subs = dao.dirtySubs()
-        val n = accounts.size + txs.size + cps.size + todos.size + budgets.size + rules.size + settings.size + loans.size + goals.size + subs.size
+        val loans = dao.dirtyLoans(); val goals = dao.dirtyGoals(); val subs = dao.dirtySubs(); val reserves = dao.dirtyReserves()
+        val n = accounts.size + txs.size + cps.size + todos.size + budgets.size + rules.size + settings.size + loans.size + goals.size + subs.size + reserves.size
         if (n == 0) return 0
         fun <T> arr(rows: List<T>, deleted: (T) -> Boolean, map: (T) -> JSONObject) =
             JSONArray().also { a -> rows.forEach { r -> a.put(map(r).also { if (deleted(r)) it.put("_deleted", true) }) } }
@@ -119,7 +120,11 @@ object Sync {
             .put("Loans", arr(loans, { it.deleted }, Mapper::loanJson))
             .put("Goals", arr(goals, { it.deleted }, Mapper::goalJson))
             .put("Subscriptions", arr(subs, { it.deleted }, Mapper::subJson))
-        Api.call(prefs.url, JSONObject().put("action", "push").put("token", prefs.token).put("changes", changes))
+            .put("Reserves", arr(reserves, { it.deleted }, Mapper::reserveJson))
+        val res = Api.call(prefs.url, JSONObject().put("action", "push").put("token", prefs.token).put("changes", changes))
+        // An older sheet script skips tables it does not know. Those rows stay marked as changed and go up once it is updated.
+        val applied = res.optJSONObject("applied")
+        fun took(name: String) = applied == null || applied.has(name)
         accounts.forEach { if (it.deleted) dao.purgeAccount(it.id) else dao.cleanAccount(it.id, it.updatedAt) }
         txs.forEach { if (it.deleted) dao.purgeTx(it.id) else dao.cleanTx(it.id, it.updatedAt) }
         cps.forEach { if (it.deleted) dao.purgeCheckpoint(it.id) else dao.cleanCheckpoint(it.id, it.updatedAt) }
@@ -130,6 +135,7 @@ object Sync {
         loans.forEach { if (it.deleted) dao.purgeLoan(it.id) else dao.cleanLoan(it.id, it.updatedAt) }
         goals.forEach { if (it.deleted) dao.purgeGoal(it.id) else dao.cleanGoal(it.id, it.updatedAt) }
         subs.forEach { if (it.deleted) dao.purgeSub(it.id) else dao.cleanSub(it.id, it.updatedAt) }
+        if (took("Reserves")) reserves.forEach { if (it.deleted) dao.purgeReserve(it.id) else dao.cleanReserve(it.id, it.updatedAt) }
         return n
     }
 
@@ -164,6 +170,11 @@ object Sync {
             dao::upsertGoals, dao::purgeGoal)
         n += merge(rows("Subscriptions").map(Mapper::sub), dao.allSubs(), { it.id }, { it.dirty }, { s, _ -> s },
             dao::upsertSubs, dao::purgeSub)
+        // Only when the sheet script knows the table, so an older script does not wipe what was kept aside on the phone.
+        if (t.has("Reserves")) {
+            n += merge(rows("Reserves").map(Mapper::reserve), dao.allReserves(), { it.id }, { it.dirty }, { s, _ -> s },
+                dao::upsertReserves, dao::purgeReserve)
+        }
         return n
     }
 
@@ -242,10 +253,20 @@ object Mapper {
     fun todo(j: JSONObject) = Todo(
         id = j.s("id"), due = j.s("due").take(10), title = j.s("title"), amount = j.d("amount"), account = j.s("account"),
         note = j.s("note"), repeat = j.s("repeat").ifBlank { "none" }, done = j.b("done"), updatedAt = j.l("updated_at"),
+        payFrom = j.s("pay_from"),
     )
     fun todoJson(t: Todo) = obj(
         "id" to t.id, "due" to t.due, "title" to t.title, "amount" to t.amount, "account" to t.account, "note" to t.note,
-        "repeat" to t.repeat, "done" to t.done, "updated_at" to t.updatedAt,
+        "repeat" to t.repeat, "done" to t.done, "updated_at" to t.updatedAt, "pay_from" to t.payFrom,
+    )
+
+    fun reserve(j: JSONObject) = Reserve(
+        id = j.s("id"), account = j.s("account"), amount = j.d("amount") ?: 0.0, purpose = j.s("purpose"), target = j.s("target"),
+        todoId = j.s("todo_id"), due = j.s("due").take(10), done = j.b("done"), updatedAt = j.l("updated_at"),
+    )
+    fun reserveJson(r: Reserve) = obj(
+        "id" to r.id, "account" to r.account, "amount" to r.amount, "purpose" to r.purpose, "target" to r.target,
+        "todo_id" to r.todoId, "due" to r.due, "done" to r.done, "updated_at" to r.updatedAt,
     )
 
     fun budget(j: JSONObject) = Budget(id = j.s("id"), category = j.s("category"), monthlyLimit = j.d("monthly_limit") ?: 0.0, updatedAt = j.l("updated_at"))

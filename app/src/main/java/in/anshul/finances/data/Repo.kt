@@ -20,7 +20,10 @@ class Repo(private val ctx: Context) {
         val isNew = dao.tx(tx.id) == null
         val saved = tx.copy(updatedAt = stamp, dirty = true, needsReview = false, guessed = false)
         dao.upsertTx(listOf(saved))
-        if (isNew) Ingest.autoTick(ctx, dao, saved, notify = true)
+        if (isNew) {
+            val ticked = Ingest.autoTick(ctx, dao, saved, notify = true)
+            Ingest.guard(ctx, dao, dao.accounts(), saved, ticked, live = true)
+        }
         var others = 0
         val key = Ingest.ruleKey(tx.merchant)
         val ruleKind = if (tx.kind == "income") "income" else "expense"
@@ -238,7 +241,60 @@ class Repo(private val ctx: Context) {
             }
         }
         dao.upsertTodos(rows)
+        // Money kept aside for it is no longer needed once it is done.
+        if (!t.done) {
+            val kept = dao.reserves().filter { !it.done && !it.deleted && it.todoId == t.id }
+            if (kept.isNotEmpty()) dao.upsertReserves(kept.map { it.copy(done = true, updatedAt = stamp, dirty = true) })
+        }
         Work.syncSoon(ctx)
+    }
+
+    // ---------------------------------------------------------------- Money kept aside
+
+    suspend fun saveReserve(r: Reserve) {
+        dao.upsertReserves(listOf(r.copy(id = r.id.ifEmpty { newId() }, updatedAt = now(), dirty = true)))
+        Work.syncSoon(ctx)
+    }
+
+    /** The money is free again: the payment went out, or it is not needed. */
+    suspend fun releaseReserve(r: Reserve) {
+        dao.upsertReserves(listOf(r.copy(done = true, updatedAt = now(), dirty = true)))
+        Work.syncSoon(ctx)
+    }
+
+    suspend fun reserveBills(plan: `in`.anshul.finances.engine.PaydayPlan): Int {
+        val covered = dao.reserves().filter { !it.done && !it.deleted }.map { it.todoId }.toSet()
+        val rows = `in`.anshul.finances.engine.Reserves.forBills(plan, ::newId, now()).filter { it.todoId !in covered }
+        if (rows.isNotEmpty()) dao.upsertReserves(rows)
+        Work.syncSoon(ctx)
+        return rows.size
+    }
+
+    /**
+     * Fills in the missing side of a move between your own accounts and remembers it,
+     * so the next move from the same account goes to the same place.
+     */
+    suspend fun setTransferSide(txId: String, account: String): Tx? {
+        val tx = dao.tx(txId) ?: return null
+        val accounts = dao.accounts()
+        val type = accounts.firstOrNull { it.id == account }?.type ?: return null
+        val missingTo = tx.toAccount.isBlank() || (tx.guessed && tx.fromAccount.isNotBlank())
+        val filled = if (missingTo) {
+            if (account == tx.fromAccount) return null
+            tx.copy(
+                toAccount = account, kind = if (type == "card" || type == "loan") "card_payment" else "transfer",
+                merchant = Ingest.transferName(accounts, tx.fromAccount, account),
+            )
+        } else {
+            if (account == tx.toAccount) return null
+            tx.copy(fromAccount = account, kind = "transfer", merchant = Ingest.transferName(accounts, account, tx.toAccount))
+        }
+        val updated = filled.copy(category = "", guessed = false, needsReview = false, updatedAt = now(), dirty = true)
+        dao.upsertTx(listOf(updated))
+        if (missingTo) saveSetting("transfer_to_${tx.fromAccount}", account)
+        else saveSetting("transfer_from_${tx.toAccount}", account)
+        Work.syncSoon(ctx)
+        return updated
     }
 
     suspend fun saveBudget(b: Budget) {

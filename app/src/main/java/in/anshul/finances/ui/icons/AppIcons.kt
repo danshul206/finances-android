@@ -277,6 +277,33 @@ object AppIcons {
         else -> More
     }
 
+    val Fingerprint = icon("fingerprint") {
+        path { moveTo(5.6f, 7.6f); arcTo(8f, 8f, 0f, false, true, 18.4f, 7.6f) }
+        path { moveTo(4.4f, 15.4f); arcTo(9f, 9f, 0f, false, true, 4.6f, 10.6f) }
+        path { moveTo(19.4f, 10.6f); curveToRelative(0.5f, 1.6f, 0.6f, 3.4f, 0.4f, 5f) }
+        path {
+            moveTo(7.4f, 19.4f); curveTo(8f, 17.6f, 8.2f, 15.4f, 8.2f, 13f)
+            arcTo(3.8f, 3.8f, 0f, false, true, 15.8f, 13f); curveToRelative(0f, 2.6f, -0.3f, 5f, -1.1f, 7.2f)
+        }
+        path { moveTo(12f, 13f); curveToRelative(0f, 3f, -0.4f, 5.6f, -1.6f, 7.6f) }
+        path { moveTo(17.6f, 19.2f); curveToRelative(0.3f, -1f, 0.5f, -2f, 0.6f, -3.2f) }
+        path { moveTo(6.6f, 12.4f); arcTo(5.6f, 5.6f, 0f, false, true, 17.4f, 11f) }
+    }
+    /** Home-screen widgets. */
+    val Widget = icon("widget") {
+        rrect(4f, 4f, 7f, 7f, 1.8f); rrect(13f, 4f, 7f, 7f, 1.8f)
+        rrect(4f, 13f, 7f, 7f, 1.8f); rrect(13f, 13f, 7f, 7f, 1.8f)
+    }
+    /** Money kept aside. */
+    val Shield = icon("shield") {
+        path {
+            moveTo(12f, 3.2f); lineTo(19f, 6f); lineTo(19f, 11.2f)
+            arcTo(9.6f, 9.6f, 0f, false, true, 12f, 20.8f); arcTo(9.6f, 9.6f, 0f, false, true, 5f, 11.2f)
+            lineTo(5f, 6f); close()
+        }
+        poly(9f, 12.2f, 11.2f, 14.4f, 15.2f, 10.2f)
+    }
+
     fun account(type: String): ImageVector = when (type) {
         "bank" -> Bank
         "card" -> Card

@@ -69,7 +69,9 @@ import androidx.compose.ui.unit.dp
 import `in`.anshul.finances.core.Dates
 import `in`.anshul.finances.core.Money
 import `in`.anshul.finances.engine.Balances
+import `in`.anshul.finances.engine.Held
 import `in`.anshul.finances.engine.Insights
+import `in`.anshul.finances.engine.Reserves
 import `in`.anshul.finances.engine.SafeToSpend
 import `in`.anshul.finances.sync.Sync
 import `in`.anshul.finances.ui.icons.AppIcons
@@ -86,6 +88,7 @@ fun HomeScreen(
     onOpenTx: (String) -> Unit,
     onActivity: (String) -> Unit,
     onMoney: () -> Unit,
+    onAccount: (String) -> Unit,
     onPlan: (Int) -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -98,18 +101,29 @@ fun HomeScreen(
     val todos by app.todos.collectAsState(initial = emptyList())
     val budgets by app.budgets.collectAsState(initial = emptyList())
     val settings by app.settings.collectAsState(initial = emptyList())
+    val reserves by app.reserves.collectAsState(initial = emptyList())
     val syncing by Sync.running.collectAsState()
     val today = Dates.today()
     val salaryDay = settings.firstOrNull { it.id == "salary_day" }?.value?.toIntOrNull() ?: 5
 
     val states = remember(accounts, txs, cps) { Balances.compute(accounts.filter { !it.archived }, txs, cps) }
-    val safe = remember(states, budgets, txs, todos, salaryDay) { Insights.safeToSpend(budgets, txs, states.values, todos, salaryDay, today) }
+    val safe = remember(states, budgets, txs, todos, salaryDay, reserves) {
+        Insights.safeToSpend(budgets, txs, states.values, todos, salaryDay, today, reserves = reserves)
+    }
+    val held = remember(states, reserves) { Reserves.held(states.values, reserves) }
     val upcoming = remember(todos) { Insights.upcoming(todos, 7, today) }
     val month = remember(txs) { Insights.month(txs, YearMonth.from(today)) }
-    val review = remember(txs) { txs.count { it.needsReview } }
-    val inAccounts = states.values.filter { it.account.type == "bank" || it.account.type == "cash" }.sumOf { it.balance }
-    val cards = states.values.filter { it.account.type == "card" }.sumOf { it.owed }
-    val loans = states.values.filter { it.account.type == "loan" }.sumOf { it.owed }
+    val review = remember(txs) { txs.count { it.needsReview || (it.kind == "transfer" && (it.fromAccount.isBlank() || it.toAccount.isBlank())) } }
+    val charges = remember(txs) { Reserves.charges(txs, today.year) }
+    val short = held.firstOrNull { it.items.isNotEmpty() && it.short >= 1 }
+    // Salary in the last three days whose bills are not kept aside yet.
+    val payday = remember(txs, todos, states, reserves, budgets, settings) {
+        val salary = txs.firstOrNull { it.kind == "income" && it.category == "Salary" && !Dates.date(it.datetime).isBefore(today.minusDays(2)) }
+        salary?.let { sal ->
+            val save = settings.firstOrNull { it.id == "save_accounts" }?.value.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            Reserves.payday(sal, todos, states.values, reserves, budgets, save, today, Insights.nextPayday(today.plusDays(1), salaryDay))
+        }?.takeIf { it.bills.isNotEmpty() }
+    }
     val tracking = remember(syncing) { Permissions.trackingReady(ctx) }
     var explain by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -118,6 +132,15 @@ fun HomeScreen(
 
     // Only the single most important message is shown.
     val banner: Triple<ImageVector, String, String>? = when {
+        short != null -> Triple(
+            AppIcons.Warning, "${short.account.name} is ${Money.format(short.short)} short",
+            "It has less than the ${Money.format(short.reserved)} kept aside for ${short.items.first().purpose.ifBlank { "a bill" }}. Top it up before it is due.",
+        )
+        payday != null -> Triple(
+            AppIcons.Shield, "Salary is in. Keep ${Money.format(payday.billTotal)} aside for ${payday.bills.size} bill" + (if (payday.bills.size > 1) "s" else ""),
+            payday.bills.joinToString(", ") { it.title.take(28) } + ". Tap to keep it aside in ${payday.account.name}" +
+                (if (payday.move >= 1 && payday.saveTo != null) ", then move ${Money.format(payday.move)} to ${payday.saveTo.name}." else "."),
+        )
         !tracking -> Triple(AppIcons.Message, "Automatic tracking is off", "Allow messages and payment notifications in Settings.")
         syncError.isNotBlank() -> Triple(AppIcons.Cloud, "Not synced with your sheet", syncError)
         review > 0 -> Triple(AppIcons.Spark, if (review == 1) "1 payment to check" else "$review payments to check", "Their category or account was a guess.")
@@ -155,7 +178,7 @@ fun HomeScreen(
     ) { padding ->
         PullToRefreshBox(isRefreshing = syncing, onRefresh = { scope.launch { Sync.run(ctx) } }, modifier = Modifier.padding(padding).fillMaxSize()) {
             LazyColumn(state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
-                item(key = "hero") { SafeHero(safe) { explain = true } }
+                item(key = "hero") { MoneyHero(held, safe, onExplain = { explain = true }, onAccount = onAccount) }
                 item(key = "banner") {
                     AnimatedVisibility(visible = banner != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         if (banner != null) {
@@ -199,15 +222,22 @@ fun HomeScreen(
                     )
                 }
 
-                item(key = "moneyTitle") { SectionTitle("Your money") { TextButton(onClick = onMoney) { Text("Details") } } }
-                item(key = "money") {
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        Column {
-                            MoneyLine(AppIcons.Bank, "In your accounts", inAccounts, onMoney)
-                            HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                            MoneyLine(AppIcons.Card, "Card bills", cards, onMoney)
-                            HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                            MoneyLine(AppIcons.Rupee, "Loans left", loans, onMoney)
+                if (charges.first >= 1) item(key = "charges") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), onClick = { onActivity("charges") },
+                    ) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(AppIcons.Receipt, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Charges this year", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    if (charges.second == 1) "1 bank fee or late charge so far" else "${charges.second} bank fees and late charges so far",
+                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            AnimatedMoney(charges.first, MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -234,48 +264,75 @@ private fun greeting(): String {
     }
 }
 
+/**
+ * The first thing on Home: free money, what it means for today, and each account with what is kept aside in it,
+ * so money meant for a bill is never mistaken for spending money.
+ */
 @Composable
-private fun SafeHero(safe: SafeToSpend, onClick: () -> Unit) {
+private fun MoneyHero(held: List<Held>, safe: SafeToSpend, onExplain: () -> Unit, onAccount: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val free = Reserves.freeTotal(held)
     val tight = safe.today < 1
-    val container by animateColorAsState(if (tight) cs.errorContainer else cs.primaryContainer, tween(500), label = "hero")
-    val content by animateColorAsState(if (tight) cs.onErrorContainer else cs.onPrimaryContainer, tween(500), label = "heroText")
+    val container by animateColorAsState(if (free < 0) cs.errorContainer else cs.primaryContainer, tween(500), label = "hero")
+    val content by animateColorAsState(if (free < 0) cs.onErrorContainer else cs.onPrimaryContainer, tween(500), label = "heroText")
+    val shown = held.filter { it.balance != 0.0 || it.items.isNotEmpty() }
     Surface(
         color = container, contentColor = content, shape = MaterialTheme.shapes.extraLarge,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Column(Modifier.padding(24.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Safe to spend today", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                Icon(AppIcons.Info, "How this is worked out", Modifier.size(18.dp))
+        Column {
+            Column(Modifier.fillMaxWidth().clickable(onClick = onExplain).padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Your money, free to use", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                    Icon(AppIcons.Info, "How this is worked out", Modifier.size(18.dp))
+                }
+                Spacer(Modifier.height(4.dp))
+                AnimatedMoney(free, MaterialTheme.typography.displayMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (tight) "Nothing more to spend today. Bills come first until salary on ${Dates.short(safe.payday)}."
+                    else "Safe to spend today: ${Money.format(safe.today)}" + (if (safe.limitedBy == "cash") ", until salary on ${Dates.short(safe.payday)}" else ", within your budget"),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            AnimatedMoney(safe.today, MaterialTheme.typography.displayMedium)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                if (safe.limitedBy == "cash") {
-                    val left = kotlin.math.max(0.0, safe.cash - safe.billsBeforePayday)
-                    "${Money.format(left)} has to last ${safe.daysToPayday} day" + (if (safe.daysToPayday > 1) "s" else "") +
-                        ", until salary on ${Dates.short(safe.payday)}"
-                } else {
-                    "${Money.format(kotlin.math.max(0.0, safe.left))} left in this month's everyday budget"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            if (shown.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = content.copy(alpha = 0.16f))
+                Column(Modifier.padding(vertical = 6.dp)) {
+                    for (h in shown) HeldRow(h, content) { onAccount(h.account.id) }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun MoneyLine(icon: ImageVector, label: String, value: Double, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(18.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        AnimatedMoney(value, MaterialTheme.typography.titleMedium)
+private fun HeldRow(h: Held, content: Color, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
+        Icon(AppIcons.account(h.account.type), null, modifier = Modifier.padding(top = 2.dp).size(20.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(h.account.name, style = MaterialTheme.typography.titleSmall)
+            for (r in h.items) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AppIcons.Shield, null, Modifier.size(14.dp), tint = content.copy(alpha = 0.8f))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${Money.format(r.amount)} for ${r.purpose.ifBlank { "a bill" }}" +
+                            (runCatching { java.time.LocalDate.parse(r.due) }.getOrNull()?.let { " · " + Dates.short(it) } ?: ""),
+                        style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (h.short >= 1) {
+                Text("${Money.format(h.short)} short. Top it up before the payment.", style = MaterialTheme.typography.bodySmall, color = cs.error)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            AnimatedMoney(h.free, MaterialTheme.typography.titleMedium)
+            if (h.items.isNotEmpty()) Text("free of ${Money.format(h.balance)}", style = MaterialTheme.typography.labelSmall, color = content.copy(alpha = 0.75f))
+        }
     }
 }
 
@@ -287,7 +344,8 @@ private fun SafeExplain(safe: SafeToSpend, onDismiss: () -> Unit) {
             Text("How today's amount is worked out", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
             Text("Until salary", style = MaterialTheme.typography.titleSmall, color = cs.primary)
-            ExplainLine("In your bank accounts and cash", safe.cash)
+            ExplainLine("In your bank accounts and cash", safe.cash + safe.reserved)
+            if (safe.reserved >= 1) ExplainLine("Kept aside for bills", -safe.reserved)
             for (b in safe.bills) ExplainLine("${b.title.take(40)} · ${Dates.short(LocalDate.parse(b.due))}", -(b.amount ?: 0.0))
             ExplainLine("Left until salary on ${Dates.short(safe.payday)}", kotlin.math.max(0.0, safe.cash - safe.billsBeforePayday), bold = true)
             ExplainLine("Per day, for ${safe.daysToPayday} day" + (if (safe.daysToPayday > 1) "s" else ""), safe.cashPerDay)

@@ -10,6 +10,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -155,6 +157,15 @@ interface FinDao {
     @Query("UPDATE subscriptions SET dirty = 0 WHERE id = :id AND updatedAt = :stamp") suspend fun cleanSub(id: String, stamp: Long)
     @Query("DELETE FROM subscriptions WHERE id = :id") suspend fun purgeSub(id: String)
 
+    // Reserves
+    @Query("SELECT * FROM reserves WHERE deleted = 0 ORDER BY due, purpose") fun reservesFlow(): Flow<List<Reserve>>
+    @Query("SELECT * FROM reserves WHERE deleted = 0") suspend fun reserves(): List<Reserve>
+    @Query("SELECT * FROM reserves") suspend fun allReserves(): List<Reserve>
+    @Upsert suspend fun upsertReserves(rows: List<Reserve>)
+    @Query("SELECT * FROM reserves WHERE dirty = 1") suspend fun dirtyReserves(): List<Reserve>
+    @Query("UPDATE reserves SET dirty = 0 WHERE id = :id AND updatedAt = :stamp") suspend fun cleanReserve(id: String, stamp: Long)
+    @Query("DELETE FROM reserves WHERE id = :id") suspend fun purgeReserve(id: String)
+
     // Captures
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCapture(c: Capture): Long
@@ -177,12 +188,24 @@ interface FinDao {
     suspend fun forgetSkippedSms()
 }
 
+/** Adds kept-aside money and the pay-from account of a to-do, keeping everything already on the phone. */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `reserves` (`id` TEXT NOT NULL, `account` TEXT NOT NULL, `amount` REAL NOT NULL, " +
+                "`purpose` TEXT NOT NULL, `target` TEXT NOT NULL, `todoId` TEXT NOT NULL, `due` TEXT NOT NULL, `done` INTEGER NOT NULL, " +
+                "`updatedAt` INTEGER NOT NULL, `dirty` INTEGER NOT NULL, `deleted` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL("ALTER TABLE `todos` ADD COLUMN `payFrom` TEXT NOT NULL DEFAULT ''")
+    }
+}
+
 @Database(
     entities = [
         Account::class, Tx::class, Checkpoint::class, Todo::class, Budget::class, Rule::class, Setting::class, Capture::class,
-        Loan::class, Goal::class, Sub::class,
+        Loan::class, Goal::class, Sub::class, Reserve::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDb : RoomDatabase() {
@@ -192,6 +215,7 @@ abstract class AppDb : RoomDatabase() {
         @Volatile private var instance: AppDb? = null
         fun get(context: Context): AppDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDb::class.java, "finances.db")
+                .addMigrations(MIGRATION_2_3)
                 .fallbackToDestructiveMigration()
                 .build().also { instance = it }
         }

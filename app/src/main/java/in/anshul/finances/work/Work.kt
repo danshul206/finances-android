@@ -45,6 +45,12 @@ object Work {
             PeriodicWorkRequestBuilder<WeeklyWorker>(7, TimeUnit.DAYS)
                 .setInitialDelay(untilNextSunday(LocalTime.of(19, 30)), TimeUnit.MILLISECONDS).build(),
         )
+        // The evening before a payment: is there enough in the account it comes from?
+        wm.enqueueUniquePeriodicWork(
+            "evening", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<EveningWorker>(24, TimeUnit.HOURS)
+                .setInitialDelay(untilNext(LocalTime.of(18, 30)), TimeUnit.MILLISECONDS).build(),
+        )
         // Keeps the widget's "today" figure right after midnight even when nothing else happens.
         wm.enqueueUniquePeriodicWork(
             "widget", ExistingPeriodicWorkPolicy.KEEP,
@@ -118,6 +124,7 @@ class DailyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         Notifier.todos(ctx, tomorrow, "Due tomorrow")
         val renewing = dao.subs().filter { it.active && it.nextDue == today.plusDays(1).toString() }
         Notifier.subsDue(ctx, renewing, dao.accounts())
+        Shortfalls.check(ctx, today, tomorrow = false)
         dao.trimCaptures(now() - 90L * 24 * 3600 * 1000)
         Sync.run(ctx)
         Widget.refresh(ctx)
@@ -141,6 +148,34 @@ class WeeklyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 class WidgetWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         Widget.refresh(applicationContext)
+        return Result.success()
+    }
+}
+
+/** Warns when an account cannot cover a payment due on a day, after what is kept aside for other things. */
+object Shortfalls {
+    suspend fun check(ctx: Context, day: LocalDate, tomorrow: Boolean) {
+        val dao = AppDb.get(ctx).dao()
+        val accounts = dao.accounts().filter { !it.archived }
+        val s = dao.settings().associate { it.id to it.value }
+        val salaryDay = s["salary_day"]?.toIntOrNull() ?: 5
+        val states = `in`.anshul.finances.engine.Balances.compute(accounts, dao.txs(), dao.checkpoints()).values
+        val rs = dao.reserves()
+        val items = `in`.anshul.finances.engine.Reserves.shortfalls(
+            day, dao.todos(), states, rs, payday = day.dayOfMonth == salaryDay, autoDebit = s["nach_account"],
+        )
+        if (items.isEmpty()) return
+        val held = `in`.anshul.finances.engine.Reserves.held(states, rs)
+        Notifier.shortfall(ctx, items, tomorrow) { sf -> `in`.anshul.finances.engine.Reserves.bestToUse(held, sf.account.id) }
+    }
+}
+
+class EveningWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        InboxScanner.catchUp(ctx)
+        Ingest.resolvePending(ctx)
+        Shortfalls.check(ctx, Dates.today().plusDays(1), tomorrow = true)
         return Result.success()
     }
 }

@@ -98,6 +98,23 @@
                 android:resource="@xml/widget_add_info" />
         </receiver>
 
+        <receiver
+            android:name=".notify.ActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".capture.PayAppWatcher"
+            android:exported="false"
+            android:label="@string/pay_watch_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/pay_app_watch" />
+        </service>
+
         <service
             android:name=".capture.PaymentNotificationListener"
             android:exported="true"

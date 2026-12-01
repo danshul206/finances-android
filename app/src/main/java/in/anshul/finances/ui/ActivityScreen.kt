@@ -75,7 +75,10 @@ fun MonthSwitcher(month: YearMonth, onChange: (YearMonth) -> Unit) {
     }
 }
 
-private val FILTERS = listOf("" to "All", "spend" to "Spending", "in" to "Money in", "moves" to "Bills and moves", "review" to "To check", "borrow" to "Borrows")
+private val FILTERS = listOf(
+    "" to "All", "spend" to "Spending", "in" to "Money in", "moves" to "Bills and moves", "review" to "To check", "borrow" to "Borrows",
+    "charges" to "Charges",
+)
 
 @Composable
 fun ActivityScreen(initialFilter: String, onOpenTx: (String) -> Unit, onAdd: () -> Unit, onInsights: (YearMonth) -> Unit) {
@@ -93,9 +96,12 @@ fun ActivityScreen(initialFilter: String, onOpenTx: (String) -> Unit, onAdd: () 
     val shown = remember(txs, filter, query, month) {
         val q = query.trim()
         txs.filter { t ->
-            val inScope = if (q.isNotEmpty() || filter == "review") true else Insights.inMonth(t, month)
+            val inScope = if (q.isNotEmpty() || filter == "review") true
+            else if (filter == "charges") `in`.anshul.finances.core.Dates.date(t.datetime).year == month.year
+            else Insights.inMonth(t, month)
             val f = when (filter) {
-                "review" -> t.needsReview
+                "review" -> t.needsReview || (t.kind == "transfer" && (t.fromAccount.isBlank() || t.toAccount.isBlank()))
+                "charges" -> t.kind != "adjustment" && (t.kind == "fee" || t.category == "Fees and charges")
                 "borrow" -> t.kind == "borrow"
                 "spend" -> t.kind == "expense" || t.kind == "fee"
                 "in" -> t.kind == "income" || t.kind == "refund" || t.kind == "cashback"
